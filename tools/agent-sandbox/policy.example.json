@@ -1,0 +1,30 @@
+{
+  "Policy": {
+    "Root": "/srv/juicefs/agent-data",
+    "RunsRoot": "/srv/juicefs/agent-runs",
+    "RuntimeRoot": "/srv/agent-runtime",
+    "Identity": { "UID": 1000, "GID": 1000 },
+    "Limits": { "MemoryBytes": 536870912, "PIDs": 64, "CPUQuota": 100000 },
+    "Agents": {
+      "frontend-agent": ["frontend-developer"],
+      "backend-agent": ["backend-developer"]
+    },
+    "Roles": {
+      "frontend-developer": [
+        { "Path": "memory/frontend", "Target": "/memory" },
+        { "Path": "inputs", "Target": "/inputs" },
+        { "Path": "project/frontend", "Target": "/project/frontend", "Writable": true }
+      ],
+      "backend-developer": [
+        { "Path": "memory/backend", "Target": "/memory" },
+        { "Path": "inputs", "Target": "/inputs" },
+        { "Path": "project/frontend", "Target": "/project/frontend" },
+        { "Path": "project/backend", "Target": "/project/backend", "Writable": true }
+      ]
+    }
+  },
+  "Runner": {
+    "Executable": "/usr/bin/bwrap",
+    "CgroupParent": "/sys/fs/cgroup/juicefs-agents"
+  }
+}

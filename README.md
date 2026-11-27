@@ -14,6 +14,9 @@ With JuiceFS, massive cloud storage can be directly connected to big data, machi
 
 📖 **Document**: [Quick Start Guide](https://juicefs.com/docs/community/quick_start_guide)
 
+This fork includes an [agent sandbox prototype](docs/en/development/agent_sandbox.md)
+using role-based directory grants, Bubblewrap, and cgroup v2.
+
 ## Highlighted Features
 
 1. **Fully POSIX-compatible**: Use as a local file system, seamlessly docking with existing applications without breaking business workflow.
