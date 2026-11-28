@@ -158,7 +158,9 @@ while :; do echo alive >> /output/heartbeat; sleep .02; done`})
 	defer func() {
 		if !stopped {
 			_ = cmd.Process.Kill()
-			<-done
+			if err := <-done; err == nil {
+				t.Error("controller exited normally during forced cleanup")
+			}
 		}
 	}()
 	deadline := time.Now().Add(10 * time.Second)
@@ -198,8 +200,11 @@ while :; do echo alive >> /output/heartbeat; sleep .02; done`})
 	if err := cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
-	<-done
+	waitErr := <-done
 	stopped = true
+	if waitErr == nil {
+		t.Fatal("controller exited normally after SIGKILL")
+	}
 	deadline = time.Now().Add(3 * time.Second)
 	for {
 		events, err := os.ReadFile(filepath.Join(groups[0], "cgroup.events"))
