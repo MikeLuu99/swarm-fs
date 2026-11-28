@@ -30,6 +30,7 @@ The primary executable is `bin/swarm-fs`. `bin/swarm-file-system`, `bin/anton`, 
 | `make worker-build` | Build the Linux worker image with a pinned JuiceFS binary. |
 | `make worker-check` | Validate the root `.env` inside the Linux worker image. |
 | `make test-linux` | Build the worker and run the disposable Linux/FUSE boundary tests. |
+| `make test-neon-r2` | Manual test against the configured Neon/R2 development volume; creates and removes its own test namespace. |
 | `make local-up` / `make local-down` | Start or stop the local Docker / OrbStack worker. |
 | `make test-deploy` | Validate the Fly preparation script and entrypoint. |
 | `make dashboard` | Build the CLI and Astro UI, then start the local admin dashboard. |

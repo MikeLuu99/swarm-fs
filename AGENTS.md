@@ -26,6 +26,7 @@ make fmt             # go fmt ./...
 make worker-build    # Linux image with the pinned upstream JuiceFS binary
 make worker-check    # validate root .env inside the Linux worker
 make test-linux      # disposable privileged Linux/FUSE boundary tests
+make test-neon-r2    # manual dev-volume test; needs private storage config
 ```
 
 The Go module requires Go 1.26 and uses `golang.org/x/crypto/ssh` and

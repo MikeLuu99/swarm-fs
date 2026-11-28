@@ -48,6 +48,9 @@ func testMountGatewayIntegration(t *testing.T, backend string) {
 		t.Skip("requires disposable Linux FUSE/cgroup test worker")
 	}
 	f := newGatewayFixture(t)
+	if os.Getenv("SWARM_REMOTE_TEST") == "1" {
+		f.config.MaxSessionSeconds = 3600
+	}
 	p := f.config.Projects["acme"]
 	p.Limits.MemoryBytes = 512 << 20
 	p.Limits.PIDs = 256
@@ -449,7 +452,11 @@ func measureSandboxLatency(t *testing.T, f *gatewayFixture, backend string, clie
 			return err
 		}
 		defer func() { _ = os.RemoveAll(run) }()
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		timeout := 10 * time.Second
+		if os.Getenv("SWARM_REMOTE_TEST") == "1" {
+			timeout = 30 * time.Second
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		return f.config.Runner.Run(ctx, spec, io.Discard, io.Discard)
 	})

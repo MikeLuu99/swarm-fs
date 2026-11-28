@@ -98,6 +98,12 @@ func testSandboxIntegration(t *testing.T, backend string) {
 	if err := writeControl(filepath.Join(group, "cgroup.subtree_control"), "+cpu +memory +pids"); err != nil {
 		t.Fatal(err)
 	}
+	taskTimeout := func(local time.Duration) time.Duration {
+		if os.Getenv("SWARM_REMOTE_TEST") == "1" {
+			return max(local, 30*time.Second)
+		}
+		return local
+	}
 	r := RunnerConfig{Type: backend, Executable: "/usr/bin/bwrap", CgroupParent: group}
 	if backend == "gvisor" {
 		r.Executable = "/usr/local/bin/runsc"
@@ -106,7 +112,11 @@ func testSandboxIntegration(t *testing.T, backend string) {
 	p.Limits.MemoryBytes = 512 << 20
 	p.Limits.PIDs = 256
 	if parent := os.Getenv("SANDBOX_DATA_PARENT"); parent != "" {
-		if err := checkJuiceFSControls(parent); err == nil {
+		mountRoot := os.Getenv("SANDBOX_MOUNT_ROOT")
+		if mountRoot == "" {
+			mountRoot = parent
+		}
+		if err := checkJuiceFSControls(mountRoot); err == nil {
 			t.Fatal("SANDBOX_DATA_PARENT must point to a JuiceFS mount root; granting it must be rejected")
 		}
 		base, err := os.MkdirTemp(parent, "juicefs-sandbox-test-")
@@ -166,6 +176,10 @@ func testSandboxIntegration(t *testing.T, backend string) {
 		common := fmt.Sprintf(`
 set -eu
 test -z "${JUICEFS_SECRET+x}"
+test -z "${META_PASSWORD+x}"
+test -z "${META_URL+x}"
+test -z "${ACCESS_KEY+x}"
+test -z "${SECRET_KEY+x}"
 test "$(id -u)" = 1000
 grep -q 'CapEff:[[:space:]]*0000000000000000' /proc/self/status
 grep -q 'NoNewPrivs:[[:space:]]*1' /proc/self/status
@@ -206,7 +220,7 @@ echo bob > /work/bob
 			err                error
 		}
 		results := make(chan result, 2)
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), taskTimeout(15*time.Second))
 		defer cancel()
 		for agent, script := range map[string]string{"alice": alice, "bob": bob} {
 			s, run, err := p.Prepare(agent, []string{"/bin/sh", "-c", script})
@@ -266,7 +280,11 @@ echo passed > /output/commands-result
 		if err != nil {
 			t.Fatal(err)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		timeout := 10 * time.Second
+		if os.Getenv("SWARM_REMOTE_TEST") == "1" {
+			timeout = 60 * time.Second
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		var out bytes.Buffer
 		if err := r.Run(ctx, s, &out, &out); err != nil {
@@ -354,7 +372,7 @@ echo escaped > /output/escaped
 		if err != nil {
 			t.Fatal(err)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), taskTimeout(5*time.Second))
 		defer cancel()
 		err = r.Run(ctx, s, io.Discard, io.Discard)
 		if err == nil || errors.Is(err, context.DeadlineExceeded) {
@@ -379,7 +397,7 @@ wait`})
 		if err != nil {
 			t.Fatal(err)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), taskTimeout(3*time.Second))
 		defer cancel()
 		if backend == "bubblewrap" {
 			s.Limits.PIDs = 16
@@ -401,7 +419,7 @@ wait`})
 		if err != nil {
 			t.Fatal(err)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), taskTimeout(5*time.Second))
 		defer cancel()
 		if err := r.Run(ctx, s, io.Discard, io.Discard); err != nil {
 			t.Fatal(err)

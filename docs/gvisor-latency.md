@@ -43,3 +43,5 @@ Use a disposable Linux Docker VM; the boundary suite needs privileged FUSE and c
 Raw observations and environment details: [bubblewrap.json](benchmarks/2026-11-28-orbstack-arm64/bubblewrap.json), [gvisor.json](benchmarks/2026-11-28-orbstack-arm64/gvisor.json), [environment.json](benchmarks/2026-11-28-orbstack-arm64/environment.json).
 
 For an operational decision, repeat on the intended Linux worker with representative Neon/R2 data, dependency installs, concurrent agents, larger files, and end-to-end model/tool workloads. This local result supports a startup-overhead comparison, not a production capacity or pricing claim.
+
+Follow-up: [Neon/R2 validation and remote latency measurements](neon-r2-validation.md).
