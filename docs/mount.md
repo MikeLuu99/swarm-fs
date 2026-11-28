@@ -84,8 +84,21 @@ Install SSHFS and FUSE once:
   and a compatible [SSHFS package](https://github.com/macfuse/macfuse/wiki/File-Systems-%E2%80%90-SSHFS).
   The chosen backend determines whether macOS requires kernel-extension approval.
 
-On macOS 15.4 or newer with macFUSE 5+, you can select its user-space FSKit
-backend explicitly:
+On macOS 15.4 or newer with macFUSE 5+ and **SSHFS 3.7.7 or newer**, you can
+select its user-space FSKit backend explicitly. Earlier SSHFS releases can make
+directories appear empty after repeated listings. Install the updated client:
+
+```sh
+brew tap gromgit/fuse
+brew install gromgit/fuse/sshfs-mac
+export PATH="$(brew --prefix)/bin:$PATH"
+```
+
+Check `command -v sshfs`: an older `/usr/local/bin/sshfs` can shadow the updated
+Homebrew binary. The FSKit client rejects older or unrecognized SSHFS versions.
+See the [SSHFS 3.7.7 fixes](https://github.com/libfuse/sshfs/blob/sshfs-3.7.7/ChangeLog.rst).
+
+Then mount:
 
 ```sh
 anton-fs mount -backend fskit acme "$HOME/acme"
@@ -100,8 +113,7 @@ and [setup](https://github.com/macfuse/macfuse/wiki/Getting-Started).
 The default command still uses SSHFS's platform default backend. `-backend fskit`
 is accepted only on macOS; failures never trigger a switch to another backend.
 FSKit has performance and feature limitations, so test your application's
-operations before relying on it. Its compatibility with this project's complete
-filesystem workflow is not yet verified. A `File system extension not enabled`
+operations before relying on it. A `File system extension not enabled`
 error means the user-space extension needs approval; it does not require lowering
 startup security for FSKit.
 
@@ -143,6 +155,10 @@ The SFTP export strips `/project`: `/project/frontend` in a role becomes
 `frontend/` under the local mount. Only project grants are exported; runtime
 files, `/memory`, `/inputs`, `/work`, and `/output` are not exported. Ungranted
 directories are absent. The mountpoint must be an empty directory.
+
+The mounted project root is a read-only virtual listing of grants. Create files
+and directories **inside a writable grant**, such as `frontend/`, rather than
+directly at the mount root. For example, use `mkdir "$HOME/acme/frontend/test"`.
 
 Unmount from another terminal:
 
@@ -187,6 +203,10 @@ and the SFTP `fsync` and `statvfs` extensions are unsupported. Some handle-based
 attribute updates are rejected. Directory creation uses the worker's default
 mode. The client disables metadata caching and uses synchronous writes, but
 network latency and application caching still affect collaboration.
+
+Requests that reassert a file's exact existing owner/group are accepted as no-ops
+on Unix workers, allowing macOS FSKit to finish creation. Actual ownership
+changes remain rejected.
 
 A locally mounted project carries the selected user's permissions. Local agents
 that can access that directory share that access. Local commands are not inside
