@@ -48,16 +48,36 @@ subdirectories of that mount. Demo files are not imported automatically.
 
 ## Architecture and access control
 
-```text
-Developer laptop                     Trusted Linux worker
+```mermaid
+flowchart TB
+    Dev["Developer laptop<br/>anton-fs login · projects · mount · unmount<br/>SSHFS with pinned host key"]
+    Admin["Admin / trusted controller<br/>SSH keys, users, projects, roles, limits"]
 
-anton-fs login / mount ── SSH/SFTP ──> Gateway: identity → project → roles
-        │                                      │
-        └─ local SSHFS directory               └─ Bubblewrap filesystem session
-                                                           │
-                                              Granted JuiceFS directories
-                                                           │
-                                             PostgreSQL metadata + R2 data
+    subgraph Worker["Trusted Linux worker"]
+        GW["Gateway: SSH/SFTP<br/>key auth → project → roles<br/>config re-read every 2s → revoke sessions"]
+        Launcher["Trusted local launcher<br/>anton-fs -config policy.json -agent NAME -- CMD"]
+        BW["Bubblewrap runner<br/>cgroup v2 limits, no network, fail-closed"]
+        SFTP["SFTP worker<br/>os.Root confinement per grant"]
+        Cmd["Agent command<br/>/project, /memory, /inputs, /work, /output"]
+        JFS["JuiceFS mount: --no-internal<br/>grant subdirectories only"]
+    end
+
+    subgraph Storage["Storage"]
+        PG[("PostgreSQL<br/>metadata")]
+        R2[("Cloudflare R2<br/>file data")]
+    end
+
+    Dev -->|"SSH / SFTP"| GW
+    Admin -->|"gateway.json, policy.json"| GW
+    Admin -->|"policy.json, agent identity"| Launcher
+    GW -->|"isolated session"| BW
+    Launcher -->|"sandboxed task"| BW
+    BW -->|"gateway sessions"| SFTP
+    BW -->|"local tasks"| Cmd
+    SFTP <-->|"granted directories"| JFS
+    Cmd <-->|"granted directories"| JFS
+    JFS <--> PG
+    JFS <--> R2
 ```
 
 An admin defines approved SSH public keys, project memberships, and role grants.
