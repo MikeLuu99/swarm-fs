@@ -76,6 +76,11 @@ bin/anton-fs projects
 bin/anton-fs mount YOUR_PROJECT ~/anton-workspace
 ```
 
+On macOS 15.4+ with macFUSE 5+, add `-backend fskit` before `YOUR_PROJECT` to
+request the user-space backend. Enable macFUSE in **General → Login Items &
+Extensions → File System Extensions**. This avoids the kernel backend's Recovery
+Mode setup; see [FSKit setup and compatibility status](mount.md#developer-sign-in-and-mount).
+
 Create an empty local mountpoint first and leave the mount command running.
 See [client setup and SFTP access](mount.md) for macOS dependencies and the
 alternative SFTP client, which works without macFUSE.

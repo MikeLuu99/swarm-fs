@@ -190,18 +190,25 @@ func Projects(ctx context.Context, p Profile, stderr io.Writer) ([]string, error
 	return projects, nil
 }
 
-func mountArgs(p Profile, project, config, mountpoint string) []string {
-	return []string{"-f", "-F", config,
+func mountArgs(p Profile, project, config, mountpoint, backend string) []string {
+	args := []string{"-f", "-F", config,
 		"-o", "idmap=user",
 		"-o", "cache=no", "-o", "attr_timeout=0", "-o", "entry_timeout=0", "-o", "negative_timeout=0",
-		"-o", "sshfs_sync", p.User + "+" + project + "@anton-fs:/", mountpoint}
+		"-o", "sshfs_sync"}
+	if backend != "" {
+		args = append(args, "-o", "backend="+backend)
+	}
+	return append(args, p.User+"+"+project+"@anton-fs:/", mountpoint)
 }
 
 // Mount stays in the foreground until unmounted or interrupted. Cached/offline
 // writes and automatic reconnects are deliberately not enabled.
-func Mount(ctx context.Context, p Profile, project, mountpoint string, stdout, stderr io.Writer) error {
+func Mount(ctx context.Context, p Profile, project, mountpoint, backend string, stdout, stderr io.Writer) error {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		return fmt.Errorf("mount currently supports Linux and macOS")
+	}
+	if backend != "" && (backend != "fskit" || runtime.GOOS != "darwin") {
+		return fmt.Errorf("mount backend must be empty (platform default), or fskit on macOS")
 	}
 	if !identifier.MatchString(project) {
 		return fmt.Errorf("invalid project name")
@@ -248,7 +255,7 @@ func Mount(ctx context.Context, p Profile, project, mountpoint string, stdout, s
 		return err
 	}
 	defer cleanup()
-	cmd := exec.CommandContext(ctx, "sshfs", mountArgs(p, project, config, mountpoint)...)
+	cmd := exec.CommandContext(ctx, "sshfs", mountArgs(p, project, config, mountpoint, backend)...)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	cmd.Cancel = func() error {
 		stop, cancel := context.WithTimeout(context.Background(), 10*time.Second)

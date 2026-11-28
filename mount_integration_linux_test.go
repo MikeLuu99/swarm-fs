@@ -167,7 +167,7 @@ func TestMountGatewayIntegration(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			done := make(chan error, 1)
-			go func() { done <- mountclient.Mount(ctx, profile, "acme", mountpoint, io.Discard, stderr) }()
+			go func() { done <- mountclient.Mount(ctx, profile, "acme", mountpoint, "", io.Discard, stderr) }()
 			finished := false
 			defer func() {
 				cancel()
