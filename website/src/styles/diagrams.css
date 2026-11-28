@@ -1,0 +1,34 @@
+.mermaid-diagram {
+  max-inline-size: 100%;
+  overflow-x: auto;
+  margin-block: 1.5rem;
+  padding: 0.5rem;
+  border: 1px solid var(--sl-color-gray-5);
+  border-radius: 0.75rem;
+  background: var(--sl-color-bg);
+}
+
+.mermaid-diagram:focus-visible {
+  outline: 2px solid var(--sl-color-text-accent);
+  outline-offset: 3px;
+}
+
+.mermaid-diagram svg {
+  display: block;
+  margin-inline: auto;
+  max-inline-size: none;
+  block-size: auto;
+}
+
+.pele {
+  --pele-bg: var(--sl-color-bg);
+  --pele-fg: var(--sl-color-text);
+  --pele-muted: var(--sl-color-gray-2);
+  --pele-line: var(--sl-color-gray-2);
+  --pele-surface: var(--sl-color-gray-6);
+  --pele-surface-alt: var(--sl-color-bg-sidebar);
+  --pele-border: var(--sl-color-gray-3);
+  --pele-accent: var(--sl-color-text-accent);
+  --pele-font: var(--sl-font, sans-serif);
+  --pele-font-mono: var(--sl-font-mono, monospace);
+}
