@@ -8,3 +8,8 @@ bin
 config/storage.env
 *.test
 *.log
+**/node_modules
+**/dist
+**/.astro
+**/test-results
+**/playwright-report

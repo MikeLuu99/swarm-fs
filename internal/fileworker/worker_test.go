@@ -39,14 +39,14 @@ func TestSFTPFilesAndConfinement(t *testing.T) {
 	}
 	a, b := net.Pipe()
 	done := make(chan error, 1)
-	go func() { done <- Serve(root, []string{"frontend", "backend"}, a, a); a.Close() }()
+	go func() { done <- Serve(root, []string{"frontend", "backend"}, a, a); _ = a.Close() }()
 	c, err := sftp.NewClientPipe(b, b)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
-		c.Close()
-		b.Close()
+		_ = c.Close()
+		_ = b.Close()
 		if err := <-done; err != nil {
 			t.Error(err)
 		}
@@ -70,7 +70,7 @@ func TestSFTPFilesAndConfinement(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		data, err := io.ReadAll(f)
 		if err != nil {
 			t.Fatal(err)
@@ -101,12 +101,12 @@ func TestSFTPFilesAndConfinement(t *testing.T) {
 	if _, err := f.Write([]byte("+append")); err != nil {
 		t.Fatal(err)
 	}
-	f.Close()
+	_ = f.Close()
 	if got := read("/frontend/sub/data"); got != "before+append" {
 		t.Fatal(got)
 	}
 	if file, err := c.OpenFile("/frontend/sub/data", os.O_RDONLY|os.O_TRUNC); err == nil {
-		file.Close()
+		_ = file.Close()
 		t.Fatal("read-only protocol request truncated a file")
 	}
 	if got := read("/frontend/sub/data"); got != "before+append" {

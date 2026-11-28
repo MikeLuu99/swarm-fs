@@ -20,6 +20,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -33,7 +34,7 @@ import (
 )
 
 func main() {
-	if err := run(); err != nil {
+	if err := run(); err != nil && !errors.Is(err, flag.ErrHelp) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -48,13 +49,13 @@ func run() error {
 	timeout := flag.Duration("timeout", 5*time.Minute, "maximum task duration")
 	flag.Parse()
 	if *config == "" || *agent == "" || *timeout <= 0 || flag.NArg() == 0 {
-		return fmt.Errorf("usage: anton-fs -config policy.json -agent NAME [-timeout 5m] -- /bin/sh -c 'command'")
+		return fmt.Errorf("usage: swarm-file-system -config policy.json -agent NAME [-timeout 5m] -- /bin/sh -c 'command'")
 	}
 	f, err := os.Open(*config)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	var cfg struct {
 		Policy sandbox.Policy
 		Runner sandbox.BubblewrapRunner

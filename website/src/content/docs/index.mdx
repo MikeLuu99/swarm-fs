@@ -1,9 +1,9 @@
 ---
 title: swarm-file-system
-description: An RBAC filesystem for teams and AI agents, built on JuiceFS.
+description: An RBAC filesystem for teams and AI agents that uses JuiceFS.
 template: splash
 hero:
-  tagline: Give each user and agent a controlled, role-scoped view of one shared filesystem.
+  tagline: Give each user and agent a controlled view of one shared filesystem, based on their role.
   actions:
     - text: Get started
       link: /swarm-file-system/getting-started/introduction/
@@ -16,35 +16,40 @@ hero:
 
 import { Card, CardGrid, LinkCard, Aside } from '@astrojs/starlight/components';
 
-swarm-file-system puts an authorization layer in front of a shared [JuiceFS](https://juicefs.com/) volume. An administrator assigns roles that grant read-only or read/write access to directories. A trusted Linux worker enforces those grants with Bubblewrap and cgroups v2 when a developer mounts a project or an agent runs a task.
+swarm-file-system adds an authorization layer in front of a shared [JuiceFS](https://juicefs.com/) volume. An administrator assigns roles. Each role grants read-only or read/write access to directories. A trusted Linux worker enforces these grants with Bubblewrap and cgroups v2. The worker applies the grants when a developer mounts a project or an agent runs a task.
 
 <Aside type="caution" title="Early prototype">
-	SSH authentication, project memberships, directory roles, local mounts, sandboxed
-	execution, resource limits, and session revocation are implemented. Browser SSO,
-	an admin web UI, an application SDK, and agent orchestration are planned.
+	The prototype includes SSH authentication, project memberships, directory roles,
+	local mounts, sandboxed execution, resource limits, session revocation, and a
+	local Astro admin dashboard. We plan Browser SSO, delegated administration,
+	an application SDK, and agent orchestration.
 </Aside>
 
 ## Start here
 
 <CardGrid stagger>
 	<Card title="Understand the model" icon="open-book">
-		Learn how roles become directory grants, and where the trust boundary sits.
+		Learn how roles become directory grants. Learn where the trust boundary is.
 		[Introduction](/swarm-file-system/getting-started/introduction/)
 	</Card>
 	<Card title="Set up storage" icon="database">
-		Connect a JuiceFS volume backed by PostgreSQL metadata and Cloudflare R2.
+		Connect a JuiceFS volume that uses PostgreSQL metadata and Cloudflare R2 objects.
 		[Storage guide](/swarm-file-system/admin/storage/)
 	</Card>
 	<Card title="Prepare a gateway" icon="server">
-		Generate a host key, configure users and projects, and start the SSH/SFTP service.
+		Generate a host key. Configure users and projects. Start the SSH/SFTP service.
 		[Gateway setup](/swarm-file-system/admin/gateway/)
 	</Card>
 	<Card title="Mount a project" icon="laptop">
-		Sign in from Linux or macOS and mount only the directories your role grants.
+		Sign in from Linux or macOS. Mount only the directories that your role grants.
 		[Developer guide](/swarm-file-system/developers/mount/)
 	</Card>
+	<Card title="Manage permissions" icon="setting">
+		Use the local dashboard. Approve keys. Assign roles. Review directory access.
+		[Local admin dashboard](/swarm-file-system/admin/dashboard/)
+	</Card>
 	<Card title="Run an agent" icon="rocket">
-		Execute agent code inside the worker's Bubblewrap sandbox with cgroup limits.
+		Run agent code inside the worker's Bubblewrap sandbox with cgroup limits.
 		[Agent execution](/swarm-file-system/agents/run/)
 	</Card>
 	<Card title="Browse the reference" icon="list-format">
@@ -55,7 +60,7 @@ swarm-file-system puts an authorization layer in front of a shared [JuiceFS](htt
 
 ## Four ways to connect
 
-The roadmap targets the same role-scoped filesystem through four access methods. Only the CLI is implemented today.
+The roadmap defines four access methods for the same role-scoped filesystem. Only the CLI is available today.
 
 | Method | Purpose | Status |
 | --- | --- | --- |

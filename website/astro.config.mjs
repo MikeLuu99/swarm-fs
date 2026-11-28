@@ -34,6 +34,7 @@ export default defineConfig({
 						{ slug: 'admin/storage', label: 'Storage with PostgreSQL and R2' },
 						{ slug: 'admin/gateway', label: 'Configure the gateway' },
 						{ slug: 'admin/local-docker', label: 'Host locally with Docker' },
+						{ slug: 'admin/dashboard', label: 'Manage access in the dashboard' },
 						{ slug: 'admin/fly', label: 'Deploy to Fly.io' },
 					],
 				},
@@ -50,6 +51,9 @@ export default defineConfig({
 					label: 'Agents',
 					items: [
 						{ slug: 'agents/run', label: 'Run an agent' },
+						{ slug: 'agents/stateful', label: 'Persistent agent state' },
+						{ slug: 'agents/board', label: 'Project message boards' },
+						{ slug: 'agents/validation', label: 'Collaboration validation' },
 						{ slug: 'agents/sandbox', label: 'Sandbox boundary' },
 					],
 				},

@@ -30,10 +30,12 @@ import (
 	"sync"
 	"time"
 
+	"anton-fs/internal/board"
+
 	"golang.org/x/crypto/ssh"
 )
 
-// Server exposes only project discovery and the SFTP subsystem. ConfigFile is
+// Server exposes project discovery, structured board RPC, and SFTP. ConfigFile is
 // re-read for authentication and periodically for active-session revocation.
 type Server struct {
 	ConfigFile   string
@@ -42,7 +44,7 @@ type Server struct {
 }
 
 func (s Server) Serve(ctx context.Context, listener net.Listener) error {
-	defer listener.Close()
+	defer func() { _ = listener.Close() }()
 	ctx, cancel := context.WithCancel(ctx)
 	var running sync.WaitGroup
 	defer func() { cancel(); running.Wait() }()
@@ -64,7 +66,7 @@ func (s Server) Serve(ctx context.Context, listener net.Listener) error {
 	if s.Log == nil {
 		s.Log = log.New(io.Discard, "", 0)
 	}
-	stop := context.AfterFunc(ctx, func() { listener.Close() })
+	stop := context.AfterFunc(ctx, func() { _ = listener.Close() })
 	defer stop()
 	slots := make(chan struct{}, cfg.MaxConnections)
 	for {
@@ -81,20 +83,19 @@ func (s Server) Serve(ctx context.Context, listener net.Listener) error {
 			go func() {
 				defer running.Done()
 				defer func() { <-slots }()
-				defer conn.Close()
-				stop := context.AfterFunc(ctx, func() { conn.Close() })
+				defer func() { _ = conn.Close() }()
+				stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 				defer stop()
 				s.connection(ctx, conn, signer)
 			}()
 		default:
-			conn.Close()
+			_ = conn.Close()
 		}
 	}
 }
 
 func (s Server) connection(parent context.Context, raw net.Conn, signer ssh.Signer) {
-	cfg, err := ReadConfig(s.ConfigFile)
-	if err != nil {
+	if _, err := ReadConfig(s.ConfigFile); err != nil {
 		return
 	}
 	sc := &ssh.ServerConfig{MaxAuthTries: 3, PublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
@@ -108,18 +109,22 @@ func (s Server) connection(parent context.Context, raw net.Conn, signer ssh.Sign
 		return &ssh.Permissions{Extensions: map[string]string{"key": string(key.Marshal())}}, nil
 	}}
 	sc.AddHostKey(signer)
-	raw.SetDeadline(time.Now().Add(10 * time.Second))
+	if err := raw.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		return
+	}
 	conn, channels, requests, err := ssh.NewServerConn(raw, sc)
 	if err != nil {
 		return
 	}
-	defer conn.Close()
-	raw.SetDeadline(time.Time{})
+	defer func() { _ = conn.Close() }()
+	if err := raw.SetDeadline(time.Time{}); err != nil {
+		return
+	}
 	key, err := ssh.ParsePublicKey([]byte(conn.Permissions.Extensions["key"]))
 	if err != nil {
 		return
 	}
-	cfg, err = ReadConfig(s.ConfigFile)
+	cfg, err := ReadConfig(s.ConfigFile)
 	if err != nil {
 		return
 	}
@@ -129,7 +134,7 @@ func (s Server) connection(parent context.Context, raw net.Conn, signer ssh.Sign
 	}
 	ctx, cancel := context.WithTimeout(parent, time.Duration(cfg.MaxSessionSeconds)*time.Second)
 	defer cancel()
-	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 	go ssh.DiscardRequests(requests) // Reject forwarding and other global requests.
 	go func() {
@@ -160,7 +165,7 @@ func (s Server) connection(parent context.Context, raw net.Conn, signer ssh.Sign
 	accepted := false
 	for incoming := range channels {
 		if incoming.ChannelType() != "session" || accepted {
-			incoming.Reject(ssh.Prohibited, "only one filesystem session is allowed")
+			_ = incoming.Reject(ssh.Prohibited, "only one filesystem session is allowed")
 			continue
 		}
 		ch, reqs, err := incoming.Accept()
@@ -171,7 +176,7 @@ func (s Server) connection(parent context.Context, raw net.Conn, signer ssh.Sign
 		sessions.Add(1)
 		go func() {
 			defer sessions.Done()
-			defer ch.Close()
+			defer func() { _ = ch.Close() }()
 			s.session(ctx, cfg, a, ch, reqs)
 		}()
 	}
@@ -182,12 +187,50 @@ func (s Server) session(ctx context.Context, cfg *Config, a access, ch ssh.Chann
 	for req := range requests {
 		var payload struct{ Value string }
 		if err := ssh.Unmarshal(req.Payload, &payload); err != nil {
-			req.Reply(false, nil)
+			if err := req.Reply(false, nil); err != nil {
+				return
+			}
 			continue
 		}
 		switch {
+		case req.Type == "exec" && payload.Value == "board" && a.project != "":
+			if err := req.Reply(true, nil); err != nil {
+				return
+			}
+			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			stop := context.AfterFunc(ctx, func() { _ = ch.Close() })
+			defer stop()
+			var request board.Request
+			var response board.Response
+			var err error
+			if cfg.Board == nil {
+				response.Error = "The message board is not enabled on this worker."
+			} else if err = board.Decode(ch, &request); err != nil {
+				response.Error = "Invalid bounded board request."
+			} else {
+				var store *board.Store
+				store, err = board.Open(ctx, *cfg.Board)
+				if err != nil {
+					response.Error = "Board storage is unavailable; contact the administrator."
+				} else {
+					defer func() { _ = store.Close() }()
+					response, err = store.Handle(ctx, a.project, board.Actor{Name: a.user, Kind: "identity"}, request)
+					if err != nil {
+						response.Error = "Board request failed; check its fields and retry with the same request ID."
+						if errors.Is(err, board.ErrConflict) {
+							response.Error = board.ErrConflict.Error()
+						}
+					}
+				}
+			}
+			encodeErr := json.NewEncoder(ch).Encode(response)
+			sendExit(ch, encodeErr)
+			return
 		case req.Type == "exec" && payload.Value == "projects" && a.project == "":
-			req.Reply(true, nil)
+			if err := req.Reply(true, nil); err != nil {
+				return
+			}
 			projects := make([]string, 0, len(cfg.Users[a.user].Projects))
 			for project := range cfg.Users[a.user].Projects {
 				projects = append(projects, project)
@@ -207,6 +250,9 @@ func (s Server) session(ctx context.Context, cfg *Config, a access, ch ssh.Chann
 					}
 				}
 			}
+			if a.policy.StateRoot != "" {
+				command = append(command, "state")
+			}
 			// Policies can repeat an identical grant through multiple roles.
 			seen := map[string]bool{}
 			unique := command[:2]
@@ -218,21 +264,27 @@ func (s Server) session(ctx context.Context, cfg *Config, a access, ch ssh.Chann
 			}
 			spec, dir, err := a.policy.Prepare(a.user, unique)
 			if err != nil {
-				req.Reply(false, nil)
+				if err := req.Reply(false, nil); err != nil {
+					return
+				}
 				s.Log.Printf("mount setup failed user=%s project=%s run=%s: %v", a.user, a.project, dir, err)
 				return
 			}
-			req.Reply(true, nil)
+			if err := req.Reply(true, nil); err != nil {
+				return
+			}
 			s.Log.Printf("mount session user=%s project=%s run=%s", a.user, a.project, dir)
 			err = cfg.Runner.RunWithInput(ctx, spec, ch, ch, ch.Stderr())
 			if err != nil {
 				s.Log.Printf("mount session failed user=%s project=%s: %v", a.user, a.project, err)
-				io.WriteString(ch.Stderr(), "anton-fs: mount session ended; contact the administrator if unexpected\n")
+				_, _ = io.WriteString(ch.Stderr(), "anton-fs: mount session ended; contact the administrator if unexpected\n")
 			}
 			sendExit(ch, err)
 			return
 		default:
-			req.Reply(false, nil)
+			if err := req.Reply(false, nil); err != nil {
+				return
+			}
 		}
 	}
 }
@@ -242,6 +294,6 @@ func sendExit(ch ssh.Channel, err error) {
 	if err != nil && !errors.Is(err, io.EOF) {
 		status = 1
 	}
-	ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{status}))
-	ch.CloseWrite()
+	_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{status}))
+	_ = ch.CloseWrite()
 }

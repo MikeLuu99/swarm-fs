@@ -35,10 +35,10 @@ All configuration is administrator-owned. Tasks and clients cannot supply roles,
 
 ### Users and projects
 
-- User and project names may contain letters, digits, underscores, and hyphens, must start with a letter or digit, and are limited to 64 characters.
+- User and project names may contain letters, digits, underscores, and hyphens. They must start with a letter or digit. Limit names to 64 characters.
 - Use ordinary SSH public keys without `authorized_keys` options or certificates.
-- `Projects` policies must not contain `Agents`; the gateway derives that mapping from the authenticated user's membership.
-- A project membership can assign multiple roles, subject to validation of conflicting grants.
+- `Projects` policies must not contain `Agents`. The gateway derives that mapping from the authenticated user's membership.
+- A project membership can assign multiple roles. The gateway validates conflicting grants.
 
 | Project field | Meaning |
 | --- | --- |
@@ -55,9 +55,9 @@ All configuration is administrator-owned. Tasks and clients cannot supply roles,
 | --- | --- |
 | `Path` | Source directory relative to `Root`. |
 | `Target` | Sandbox target, under `/memory`, `/inputs`, or `/project`. |
-| `Writable` | When true, grant read/write; otherwise read-only. Omit for read-only. |
+| `Writable` | When true, grant read/write access. Otherwise, grant read-only access. Omit for read-only. |
 
-Conflicting or overlapping grants are rejected. `/memory` and `/inputs` are always read-only. `/work` and `/output` are created unique and writable for each run.
+The gateway rejects conflicting or overlapping grants. `/memory` and `/inputs` are always read-only. The controller creates `/work` and `/output` unique and writable for each run.
 
 ## Task policy (`policy.json`)
 
@@ -76,7 +76,7 @@ Conflicting or overlapping grants are rejected. `/memory` and `/inputs` are alwa
 }
 ```
 
-The `Policy` object uses the same `Root`, `RunsRoot`, `RuntimeRoot`, `Identity`, `Limits`, and `Roles` fields as a gateway project. It additionally contains `Agents`, mapping operator-selected agent names to roles. The top-level `Runner` object configures Bubblewrap and the delegated cgroup parent.
+The `Policy` object uses the same `Root`, `RunsRoot`, `RuntimeRoot`, `Identity`, `Limits`, and `Roles` fields as a gateway project. It also contains `Agents`. `Agents` maps operator-selected agent names to roles. The top-level `Runner` object configures Bubblewrap and the delegated cgroup parent.
 
 :::caution[Agent selection is not authentication]
 The `-agent` flag is an operator input. Do not expose it to untrusted users as a way to choose their permissions.
@@ -84,7 +84,7 @@ The `-agent` flag is an operator input. Do not expose it to untrusted users as a
 
 ## Storage environment
 
-The helper reads the environment file only when passed its absolute path. Keep it private (`chmod 600`) and outside every granted directory.
+The helper reads the environment file only when you pass its absolute path. Keep it private (`chmod 600`) and outside every granted directory.
 
 | Variable | Value |
 | --- | --- |
@@ -93,7 +93,7 @@ The helper reads the environment file only when passed its absolute path. Keep i
 | `META_PASSWORD` | PostgreSQL role password, kept out of `META_URL` and command arguments. |
 | `R2_ENDPOINT` | Account S3 endpoint, without bucket name or trailing slash. |
 | `R2_BUCKET` | Bucket name. |
-| `ACCESS_KEY`, `SECRET_KEY` | R2 S3 credentials used when formatting a new volume. |
+| `ACCESS_KEY`, `SECRET_KEY` | R2 S3 credentials that the helper uses when it formats a new volume. |
 | `JUICEFS_VOLUME` | Name for a fresh JuiceFS volume. |
 | `JUICEFS_MOUNTPOINT` | Worker mountpoint, e.g. `/srv/juicefs`. |
 | `JUICEFS_CACHE_DIR` | Cache directory outside the mount, e.g. `/var/cache/anton-fs`. |

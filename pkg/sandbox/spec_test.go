@@ -147,3 +147,69 @@ func TestSpecRejects(t *testing.T) {
 		})
 	}
 }
+
+func TestPersistentAgentState(t *testing.T) {
+	p := testPolicy(t)
+	p.StateRoot = filepath.Join(filepath.Dir(p.Root), "state")
+	for _, dir := range []string{p.StateRoot, filepath.Join(p.RuntimeRoot, "project/state")} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.Agents["carol"] = p.Agents["alice"]
+	stateSource := func(agent string) (string, string) {
+		spec, run, err := p.Prepare(agent, []string{"/bin/sh"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range spec.Mounts {
+			if m.Target == "/project/state" {
+				if !m.Writable {
+					t.Fatal("state not writable")
+				}
+				return m.Source, run
+			}
+		}
+		t.Fatal("missing state")
+		return "", ""
+	}
+	// Even trusted policy mistakes must not turn the private state target into a shared grant.
+	bad := p
+	bad.Roles = map[string][]Grant{"bad": {{Path: "frontend", Target: "/project/state", Writable: true}}}
+	bad.Agents = map[string][]string{"alice": {"bad"}}
+	if _, _, err := bad.Prepare("alice", []string{"/bin/sh"}); err == nil {
+		t.Fatal("state target override accepted")
+	}
+	p.Agents["../escape"] = p.Agents["alice"]
+	if _, _, err := p.Prepare("../escape", []string{"/bin/sh"}); err == nil {
+		t.Fatal("state identity traversal accepted")
+	}
+	first, run1 := stateSource("alice")
+	if err := os.WriteFile(filepath.Join(first, "MEMORY.md"), []byte("resume-checkpoint"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	again, run2 := stateSource("alice")
+	other, _ := stateSource("carol")
+	if first != again || first == other || run1 == run2 {
+		t.Fatal("state identity or run isolation failed")
+	}
+	if err := os.RemoveAll(run1); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(again, "MEMORY.md")); err != nil || string(data) != "resume-checkpoint" {
+		t.Fatalf("checkpoint lost: %v", err)
+	}
+	if err := os.RemoveAll(other); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(first, other); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := p.Prepare("carol", []string{"/bin/sh"}); err == nil {
+		t.Fatal("symlink state accepted")
+	}
+	p.StateRoot = p.Root
+	if _, _, err := p.Prepare("alice", []string{"/bin/sh"}); err == nil {
+		t.Fatal("shared state root accepted")
+	}
+}

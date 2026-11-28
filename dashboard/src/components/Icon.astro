@@ -1,0 +1,8 @@
+---
+import { icons } from '../lib/icons';
+interface Props { name: string; class?: string; }
+const { name, class: className = '' } = Astro.props;
+---
+<svg class={`icon ${className}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  {(icons[name] ?? icons.folder).map(d => <path d={d} />)}
+</svg>

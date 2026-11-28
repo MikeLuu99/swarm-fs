@@ -49,7 +49,7 @@ func Serve(root string, grants []string, in io.Reader, out io.Writer) error {
 	fs := &filesystem{roots: make(map[string]*os.Root)}
 	defer func() {
 		for _, r := range fs.roots {
-			r.Close()
+			_ = r.Close()
 		}
 	}()
 	if len(grants) == 0 {
@@ -77,7 +77,7 @@ func Serve(root string, grants []string, in io.Reader, out io.Writer) error {
 		}
 	})
 	server := sftp.NewRequestServer(stream{in, out}, sftp.Handlers{FileGet: fs, FilePut: fs, FileCmd: fs, FileList: fs}, sftp.WithStartDirectory("/"))
-	defer server.Close()
+	defer func() { _ = server.Close() }()
 	err := server.Serve()
 	if errors.Is(err, io.EOF) {
 		return nil
@@ -186,7 +186,7 @@ func (fs *filesystem) OpenFile(r *sftp.Request) (sftp.WriterAtReaderAt, error) {
 	}
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		file.Close()
+		_ = file.Close()
 		return nil, os.ErrPermission
 	}
 	return &openFile{File: file, append: f.Append}, nil
@@ -199,7 +199,7 @@ type openFile struct {
 
 func (f *openFile) WriteAt(data []byte, off int64) (int, error) {
 	if f.append {
-		return f.File.Write(data)
+		return f.Write(data)
 	}
 	return f.File.WriteAt(data, off)
 }
@@ -311,7 +311,7 @@ func (fs *filesystem) Filelist(r *sftp.Request) (sftp.ListerAt, error) {
 		if err != nil {
 			return nil, err
 		}
-		defer dir.Close()
+		defer func() { _ = dir.Close() }()
 		list, err := dir.Readdir(-1)
 		return entries(list), err
 	}

@@ -29,22 +29,28 @@ import (
 
 	"anton-fs/internal/fileworker"
 	"anton-fs/internal/gateway"
+	"anton-fs/internal/localhost"
 	"anton-fs/internal/mountclient"
 )
 
 func runCommand(args []string) error {
 	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
-		fmt.Fprintln(os.Stdout, `anton-fs — RBAC filesystem built on JuiceFS
+		_, _ = fmt.Fprintln(os.Stdout, `swarm-file-system — RBAC filesystem built on JuiceFS (anton and anton-fs are compatible aliases)
 
 Commands:
+  host     init|up|down|status|logs  Host locally with Docker / OrbStack
+  doctor   [--mount [--backend fskit]]
+  dashboard [--state-dir DIR] [--listen 127.0.0.1:8787]
+  board    channels|create-channel|read|post  Project message board
   serve    -config gateway.json
   login    -server HOST:PORT -user NAME -identity KEY -host-key HOST_KEY.pub
+  login    --local --user NAME --identity KEY [--state-dir DIR]
   projects [-profile FILE]
   mount    [-profile FILE] [-backend fskit] PROJECT LOCAL_DIRECTORY
   unmount  LOCAL_DIRECTORY
 
 Local task launcher:
-  anton-fs -config policy.json -agent NAME [-timeout 5m] -- COMMAND [ARGS...]
+  swarm-file-system -config policy.json -agent NAME [-timeout 5m] -- COMMAND [ARGS...]
 
 Mounts require SSHFS and the platform's FUSE support. Login uses an
 administrator-approved SSH key and a host public key supplied by the admin.`)
@@ -55,6 +61,21 @@ administrator-approved SSH key and a host public key supplied by the admin.`)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if args[0] == "host" {
+		return hostCommand(ctx, args[1:])
+	}
+	if args[0] == "doctor" {
+		return doctorCommand(ctx, args[1:])
+	}
+	if args[0] == "dashboard" {
+		return dashboardCommand(ctx, args[1:])
+	}
+	if args[0] == "board" {
+		return boardCommand(ctx, args[1:])
+	}
+	if args[0] == "board-worker" {
+		return boardWorker(ctx, args[1:])
+	}
 	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	if args[0] == "serve" {
 		config := f.String("config", "", "administrator-owned gateway JSON")
@@ -62,7 +83,7 @@ administrator-approved SSH key and a host public key supplied by the admin.`)
 			return err
 		}
 		if *config == "" || f.NArg() != 0 {
-			return fmt.Errorf("usage: anton-fs serve -config gateway.json")
+			return fmt.Errorf("usage: swarm-file-system serve -config gateway.json")
 		}
 		cfg, err := gateway.ReadConfig(*config)
 		if err != nil {
@@ -72,7 +93,7 @@ administrator-approved SSH key and a host public key supplied by the admin.`)
 		if err != nil {
 			return err
 		}
-		defer listener.Close()
+		defer func() { _ = listener.Close() }()
 		log.Printf("anton-fs gateway listening on %s", listener.Addr())
 		return (gateway.Server{ConfigFile: *config, Log: log.Default()}).Serve(ctx, listener)
 	}
@@ -81,12 +102,12 @@ administrator-approved SSH key and a host public key supplied by the admin.`)
 			return err
 		}
 		if f.NArg() != 1 {
-			return fmt.Errorf("usage: anton-fs unmount LOCAL_DIRECTORY")
+			return fmt.Errorf("usage: swarm-file-system unmount LOCAL_DIRECTORY")
 		}
 		return mountclient.Unmount(ctx, f.Arg(0), os.Stderr)
 	}
 	if args[0] != "login" && args[0] != "projects" && args[0] != "mount" {
-		return fmt.Errorf("unknown command %q; run anton-fs help", args[0])
+		return fmt.Errorf("unknown command %q; run swarm-file-system help", args[0])
 	}
 	defaultProfile, err := mountclient.DefaultProfile()
 	if err != nil {
@@ -98,7 +119,15 @@ administrator-approved SSH key and a host public key supplied by the admin.`)
 		backend = f.String("backend", "", "SSHFS backend: empty for platform default, or fskit on macOS")
 	}
 	var server, user, identity, hostKey *string
+	var local *bool
+	var stateDir *string
 	if args[0] == "login" {
+		defaultDir, err := localhost.DefaultDir()
+		if err != nil {
+			return err
+		}
+		local = f.Bool("local", false, "use the local host address and pinned public host key")
+		stateDir = f.String("state-dir", defaultDir, "private local deployment directory for --local")
 		server = f.String("server", "", "gateway hostname:port")
 		user = f.String("user", "", "administrator-assigned user name")
 		home, err := os.UserHomeDir()
@@ -112,8 +141,17 @@ administrator-approved SSH key and a host public key supplied by the admin.`)
 		return err
 	}
 	if args[0] == "login" {
+		if *local {
+			if *server != "" || *hostKey != "" {
+				return fmt.Errorf("--local cannot be combined with --server or --host-key")
+			}
+			*server, *hostKey, err = localLogin(*stateDir)
+			if err != nil {
+				return err
+			}
+		}
 		if *server == "" || *user == "" || *hostKey == "" || f.NArg() != 0 {
-			return fmt.Errorf("usage: anton-fs login -server HOST:PORT -user NAME -identity KEY -host-key HOST_KEY.pub")
+			return fmt.Errorf("usage: swarm-file-system login -server HOST:PORT -user NAME -identity KEY -host-key HOST_KEY.pub")
 		}
 		key, err := mountclient.HostKeyText(*hostKey)
 		if err != nil {
@@ -127,32 +165,32 @@ administrator-approved SSH key and a host public key supplied by the admin.`)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintln(os.Stdout, "Signed in. Available projects:")
+		_, _ = fmt.Fprintln(os.Stdout, "Signed in. Available projects:")
 		for _, p := range projects {
-			fmt.Fprintln(os.Stdout, p)
+			_, _ = fmt.Fprintln(os.Stdout, p)
 		}
 		return nil
 	}
 	p, err := mountclient.Load(*profile)
 	if err != nil {
-		return fmt.Errorf("load profile (run anton-fs login first): %w", err)
+		return fmt.Errorf("load profile (run swarm-file-system login first): %w", err)
 	}
 	switch args[0] {
 	case "projects":
 		if f.NArg() != 0 {
-			return fmt.Errorf("usage: anton-fs projects [-profile FILE]")
+			return fmt.Errorf("usage: swarm-file-system projects [-profile FILE]")
 		}
 		projects, err := mountclient.Projects(ctx, p, os.Stderr)
 		if err != nil {
 			return err
 		}
 		for _, project := range projects {
-			fmt.Fprintln(os.Stdout, project)
+			_, _ = fmt.Fprintln(os.Stdout, project)
 		}
 		return nil
 	case "mount":
 		if f.NArg() != 2 {
-			return fmt.Errorf("usage: anton-fs mount [-profile FILE] [-backend fskit] PROJECT LOCAL_DIRECTORY")
+			return fmt.Errorf("usage: swarm-file-system mount [-profile FILE] [-backend fskit] PROJECT LOCAL_DIRECTORY")
 		}
 		return mountclient.Mount(ctx, p, f.Arg(0), f.Arg(1), *backend, os.Stdout, os.Stderr)
 	}

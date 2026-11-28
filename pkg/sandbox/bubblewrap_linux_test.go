@@ -150,7 +150,7 @@ func TestBubblewrapIntegration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer listener.Close()
+		defer func() { _ = listener.Close() }()
 		port := listener.Addr().(*net.TCPAddr).Port
 		common := fmt.Sprintf(`
 set -eu
@@ -295,8 +295,8 @@ wait
 			}
 			if time.Now().After(deadline) {
 				cancel()
-				<-done
-				t.Fatal("task did not become ready")
+				err := <-done
+				t.Fatalf("task did not become ready: %v", err)
 			}
 			time.Sleep(10 * time.Millisecond)
 		}

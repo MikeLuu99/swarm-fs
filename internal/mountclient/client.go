@@ -18,6 +18,7 @@
 package mountclient
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -33,7 +34,9 @@ import (
 	"strings"
 	"time"
 
+	"anton-fs/internal/board"
 	"anton-fs/internal/gateway"
+
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
@@ -94,7 +97,7 @@ func Login(ctx context.Context, profileFile string, p Profile, stderr io.Writer)
 	if err != nil {
 		return nil, err
 	}
-	defer os.Remove(f.Name())
+	defer func() { _ = os.Remove(f.Name()) }()
 	err = json.NewEncoder(f).Encode(p)
 	err = errors.Join(err, f.Close())
 	if err != nil {
@@ -126,7 +129,7 @@ func sshConfig(p Profile) (string, func(), error) {
 	if err != nil {
 		return "", nil, err
 	}
-	cleanup := func() { os.RemoveAll(dir) }
+	cleanup := func() { _ = os.RemoveAll(dir) }
 	if strings.ContainsAny(dir, "\"\\$%\n\r\x00") {
 		cleanup()
 		return "", nil, fmt.Errorf("temporary directory contains SSH configuration expansion characters")
@@ -190,6 +193,38 @@ func Projects(ctx context.Context, p Profile, stderr io.Writer) ([]string, error
 	return projects, nil
 }
 
+// Board uses the existing pinned SSH identity. The server derives the author
+// and project membership; the JSON request cannot select either identity.
+func Board(ctx context.Context, p Profile, project string, request board.Request, stderr io.Writer) (board.Response, error) {
+	if !identifier.MatchString(project) {
+		return board.Response{}, fmt.Errorf("invalid project")
+	}
+	file, cleanup, err := sshConfig(p)
+	if err != nil {
+		return board.Response{}, err
+	}
+	defer cleanup()
+	data, err := json.Marshal(request)
+	if err != nil {
+		return board.Response{}, err
+	}
+	cmd := exec.CommandContext(ctx, "ssh", "-F", file, "-l", p.User+"+"+project, "anton-fs", "board")
+	cmd.Stdin = bytes.NewReader(data)
+	cmd.Stderr = stderr
+	output, err := cmd.Output()
+	if err != nil {
+		return board.Response{}, fmt.Errorf("board RPC failed: %w", err)
+	}
+	var response board.Response
+	if err := json.Unmarshal(output, &response); err != nil {
+		return response, fmt.Errorf("invalid board response")
+	}
+	if response.Error != "" {
+		return response, errors.New(response.Error)
+	}
+	return response, nil
+}
+
 func mountArgs(p Profile, project, config, mountpoint, backend string) []string {
 	args := []string{"-f", "-F", config,
 		"-o", "idmap=user",
@@ -204,17 +239,17 @@ func mountArgs(p Profile, project, config, mountpoint, backend string) []string 
 	return append(args, p.User+"+"+project+"@anton-fs:/", mountpoint)
 }
 
-// Mount stays in the foreground until unmounted or interrupted. Cached/offline
-// writes and automatic reconnects are deliberately not enabled.
-func Mount(ctx context.Context, p Profile, project, mountpoint, backend string, stdout, stderr io.Writer) error {
+// CheckDependencies checks the client tools without connecting or mounting.
+// OS extension approval and actual FUSE availability require a real mount.
+func CheckDependencies(ctx context.Context, backend string) error {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		return fmt.Errorf("mount currently supports Linux and macOS")
 	}
 	if backend != "" && (backend != "fskit" || runtime.GOOS != "darwin") {
 		return fmt.Errorf("mount backend must be empty (platform default), or fskit on macOS")
 	}
-	if !identifier.MatchString(project) {
-		return fmt.Errorf("invalid project name")
+	if _, err := exec.LookPath("ssh"); err != nil {
+		return fmt.Errorf("install the OpenSSH client first: %w", err)
 	}
 	if _, err := exec.LookPath("sshfs"); err != nil {
 		return fmt.Errorf("install SSHFS and the platform's FUSE component first: %w", err)
@@ -236,6 +271,18 @@ func Mount(ctx context.Context, p Profile, project, mountpoint, backend string, 
 		if parsed != 3 || major < 3 || (major == 3 && minor < 7) || (major == 3 && minor == 7 && patch < 7) {
 			return fmt.Errorf("FSKit requires SSHFS 3.7.7 or newer for reliable directory listings; install gromgit/fuse/sshfs-mac and ensure its bin directory precedes older SSHFS installations on PATH")
 		}
+	}
+	return nil
+}
+
+// Mount stays in the foreground until unmounted or interrupted. Cached/offline
+// writes and automatic reconnects are deliberately not enabled.
+func Mount(ctx context.Context, p Profile, project, mountpoint, backend string, stdout, stderr io.Writer) error {
+	if err := CheckDependencies(ctx, backend); err != nil {
+		return err
+	}
+	if !identifier.MatchString(project) {
+		return fmt.Errorf("invalid project name")
 	}
 	projects, err := Projects(ctx, p, stderr)
 	if err != nil {

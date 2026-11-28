@@ -1,6 +1,10 @@
-.PHONY: build test vet fmt worker-build worker-check test-linux test-deploy local-up local-down local-status local-logs
+GOLANGCI_LINT ?= $(if $(wildcard bin/golangci-lint),bin/golangci-lint,golangci-lint)
+
+.PHONY: build test vet lint lint-fmt fmt worker-build worker-check test-linux test-deploy local-up local-down local-status local-logs dashboard-build dashboard-check dashboard
 
 build:
+	go build -o bin/swarm-file-system .
+	go build -o bin/anton .
 	go build -o bin/anton-fs .
 
 test:
@@ -8,6 +12,23 @@ test:
 
 vet:
 	go vet ./...
+
+lint:
+	$(GOLANGCI_LINT) config verify
+	$(GOLANGCI_LINT) run ./...
+
+lint-fmt:
+	$(GOLANGCI_LINT) fmt ./...
+
+dashboard-build:
+	npm --prefix dashboard ci --no-audit --no-fund
+	npm --prefix dashboard run build
+
+dashboard-check:
+	npm --prefix dashboard run check
+
+dashboard: build dashboard-build
+	bin/swarm-file-system dashboard
 
 fmt:
 	go fmt ./...

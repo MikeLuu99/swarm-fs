@@ -29,11 +29,11 @@ func renameNoReplace(root *os.Root, oldname, newname string) error {
 	if err != nil {
 		return err
 	}
-	defer olddir.Close()
+	defer func() { _ = olddir.Close() }()
 	newdir, err := root.Open(path.Dir(newname))
 	if err != nil {
 		return err
 	}
-	defer newdir.Close()
+	defer func() { _ = newdir.Close() }()
 	return renameAtNoReplace(int(olddir.Fd()), path.Base(oldname), int(newdir.Fd()), path.Base(newname))
 }

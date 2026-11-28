@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"anton-fs/internal/mountclient"
+
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 )
@@ -46,13 +47,13 @@ func TestMountGatewayIntegration(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	p.Root, p.RunsRoot = filepath.Join(base, "data"), filepath.Join(base, "runs")
-	for _, dir := range []string{p.Root + "/frontend", p.Root + "/backend", p.RunsRoot} {
+	p.Root, p.RunsRoot, p.StateRoot = filepath.Join(base, "data"), filepath.Join(base, "runs"), filepath.Join(base, "agent-state")
+	for _, dir := range []string{p.Root + "/frontend", p.Root + "/backend", p.RunsRoot, p.StateRoot} {
 		if err := os.MkdirAll(dir, 0755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, dir := range []string{"proc", "dev", "tmp", "work", "output", "project/frontend", "project/backend", "usr/local/bin"} {
+	for _, dir := range []string{"proc", "dev", "tmp", "work", "output", "project/frontend", "project/backend", "project/state", "usr/local/bin"} {
 		if err := os.MkdirAll(filepath.Join(p.RuntimeRoot, dir), 0755); err != nil {
 			t.Fatal(err)
 		}
@@ -88,17 +89,17 @@ func TestMountGatewayIntegration(t *testing.T) {
 		}
 		s, err := sftp.NewClient(c)
 		if err != nil {
-			c.Close()
+			_ = c.Close()
 			t.Fatal(err)
 		}
 		return c, s
 	}
 	alice, front := connect("alice", f.alice)
-	defer alice.Close()
-	defer front.Close()
+	defer func() { _ = alice.Close() }()
+	defer func() { _ = front.Close() }()
 	bob, back := connect("bob", f.bob)
-	defer bob.Close()
-	defer back.Close()
+	defer func() { _ = bob.Close() }()
+	defer func() { _ = back.Close() }()
 	write := func(c *sftp.Client, name, text string) error {
 		file, err := c.Create(name)
 		if err != nil {
@@ -110,6 +111,34 @@ func TestMountGatewayIntegration(t *testing.T) {
 			return err
 		}
 		return closeErr
+	}
+	if err := write(front, "/state/MEMORY.md", "alice-checkpoint"); err != nil {
+		t.Fatal(err)
+	}
+	if err := write(back, "/state/MEMORY.md", "bob-checkpoint"); err != nil {
+		t.Fatal(err)
+	}
+	resumed, resumeFS := connect("alice", f.alice)
+	checkpoint, err := resumeFS.Open("/state/MEMORY.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := io.ReadAll(checkpoint)
+	_ = checkpoint.Close()
+	_ = resumeFS.Close()
+	_ = resumed.Close()
+	if err != nil || string(saved) != "alice-checkpoint" {
+		t.Fatalf("state did not survive reconnect: %q %v", saved, err)
+	}
+	if _, err := front.Open("/state/../bob/MEMORY.md"); err == nil {
+		t.Fatal("other agent state visible")
+	}
+	if err := os.Symlink("../bob/MEMORY.md", filepath.Join(p.StateRoot, "alice/escape")); err != nil {
+		t.Fatal(err)
+	}
+	if file, err := front.Open("/state/escape"); err == nil {
+		_ = file.Close()
+		t.Fatal("state symlink escaped")
 	}
 	if err := write(front, "/frontend/source", "frontend"); err != nil {
 		t.Fatal(err)
@@ -142,7 +171,7 @@ func TestMountGatewayIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	if file, err := front.Open("/frontend/escape"); err == nil {
-		file.Close()
+		_ = file.Close()
 		t.Fatal("symlink escaped granted directory")
 	}
 	readable, err := back.Open("/frontend/source")
@@ -150,7 +179,7 @@ func TestMountGatewayIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, err := io.ReadAll(readable)
-	readable.Close()
+	_ = readable.Close()
 	if err != nil || string(data) != "frontend" {
 		t.Fatalf("shared read: %q %v", data, err)
 	}
@@ -163,7 +192,7 @@ func TestMountGatewayIntegration(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer stderr.Close()
+			defer func() { _ = stderr.Close() }()
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			done := make(chan error, 1)
@@ -173,7 +202,8 @@ func TestMountGatewayIntegration(t *testing.T) {
 				cancel()
 				if !finished {
 					select {
-					case <-done:
+					case err := <-done:
+						t.Logf("mount closed during cleanup: %v", err)
 					case <-time.After(15 * time.Second):
 						t.Error("SSHFS did not stop")
 					}
@@ -256,23 +286,24 @@ func TestMountGatewayIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer handle.Close()
+	defer func() { _ = handle.Close() }()
 	delete(f.config.Users, "alice")
 	f.save(t)
 	revoked := make(chan error, 1)
 	go func() { revoked <- alice.Wait() }()
 	select {
-	case <-revoked:
+	case err := <-revoked:
+		t.Logf("connection revoked: %v", err)
 	case <-time.After(5 * time.Second):
 		t.Fatal("active mount session survived revocation")
 	}
 	if _, err := handle.Read(make([]byte, 1)); err == nil {
 		t.Fatal("open remote handle usable after revocation")
 	}
-	back.Close()
-	bob.Close()
-	front.Close()
-	alice.Close()
+	_ = back.Close()
+	_ = bob.Close()
+	_ = front.Close()
+	_ = alice.Close()
 	deadline := time.Now().Add(8 * time.Second)
 	for {
 		children, err := os.ReadDir(group)

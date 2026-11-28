@@ -1,19 +1,187 @@
 # Host locally with Docker / OrbStack
 
 Run the trusted Linux gateway in OrbStack on your Mac. It mounts the existing
-JuiceFS volume using PostgreSQL and R2, then serves role-scoped SSH/SFTP at
+JuiceFS volume with PostgreSQL and R2. It then serves role-scoped SSH/SFTP at
 **127.0.0.1:2223**. This is the cloud-backed filesystem, not a SQLite demo.
 
-OrbStack must be running. macFUSE is not required to host the worker or use SFTP;
-mounting a folder into macOS still requires macFUSE and SSHFS.
+OrbStack must be running. You do not need macFUSE to host the worker or use SFTP.
+Mounting a folder into macOS still requires macFUSE and SSHFS.
 
-## One-time configuration
+## CLI quick start
+
+The local host is the gateway process, not local-only storage: it uses the
+existing PostgreSQL/R2 volume. These commands do not install Archil, use Archil
+tokens, or require a Fly account. The Swarm CLI currently authenticates users
+with administrator-approved SSH keys.
+
+Build `bin/swarm-file-system` and the compatible `bin/anton` and `bin/anton-fs`
+aliases from the checkout:
+
+```sh
+make build
+export PATH="$PWD/bin:$PATH"
+swarm-file-system doctor
+```
+
+`doctor` checks the Linux Docker daemon and Compose, without connecting to
+storage. Startup also verifies actual FUSE mounts, Bubblewrap, cgroup
+v2 resource limits, `clone3`, and cleanup. A successful dependency check alone
+does not prove those kernel capabilities.
+
+Initialize a **new** private deployment directory with your existing storage
+configuration and gateway policy:
+
+```sh
+swarm-file-system host init --env .env --gateway /absolute/path/gateway.json \
+  --host-key /absolute/path/host_key
+swarm-file-system host up
+swarm-file-system host status
+```
+
+The gateway JSON must contain real approved user public keys, memberships, and
+directory grants. Project roots, run storage, and granted source directories
+must already exist on the initialized volume. See [storage setup](storage.md)
+and [gateway setup](mount.md#administrator-prepare-the-gateway) for a fresh
+installation. `host init` does not create a project, grant a role, connect to
+cloud services, initialize a volume, or migrate metadata.
+
+`--host-key` preserves the gateway's existing identity. Omit it only when you
+create a new gateway. The CLI then generates an Ed25519 host key. Users of a
+replacement gateway must explicitly trust its new public key.
+
+The default state directory is:
+
+| Platform | Directory |
+| --- | --- |
+| macOS | `~/Library/Application Support/anton-fs/local` |
+| Linux | `${XDG_CONFIG_HOME:-~/.config}/anton-fs/local` |
+
+We retain these existing `anton-fs` paths and the Docker project name for
+compatibility. The project rename does not move secrets, profiles, mounts,
+or filesystem data.
+
+The directory has mode `700`. Generated files have mode `600`. It contains
+`storage.secret`, `gateway.secret`, `host_key.secret`, `host_key.pub`,
+`host.json`, and `compose.json`. Keep private files outside granted paths and
+back up the host identity.
+
+Initialization refuses to overwrite an existing directory. All host commands and `login --local` accept `--state-dir DIR`.
+Use the same path consistently when you select a non-default deployment.
+
+The storage `.env` is trusted shell configuration, just as with `storage.sh`.
+Initialization normalizes the in-container paths and preserves users, role
+grants, and project subdirectories. It captures shell errors without displaying
+credentials. Docker receives secret file paths, not credentials in arguments
+or Compose environment interpolation.
+
+By default, `init` records the current checkout as the worker build context.
+To run initialization elsewhere, supply `--source /absolute/path/to/swarm-file-system`.
+Alternatively, `--image YOUR_HOSTED_WORKER_IMAGE` uses an existing compatible
+image without the source checkout or Go for subsequent startup. We have not
+published an official prebuilt image or install script yet. The CLI manages
+Compose directly and does not need Python or Make after the build.
+
+## Connect and verify
+
+Authenticate with a user key that the gateway policy already approves:
+
+```sh
+swarm-file-system login --local --user alice --identity ~/.ssh/id_ed25519
+swarm-file-system projects
+```
+
+`--local` reads the localhost port and public host key from the private state
+directory. It still verifies the pinned key and authenticates before it saves a
+client profile. It cannot be combined with `--server` or `--host-key`. Remote
+login remains available through those explicit options. `--profile FILE`
+selects a separate client profile when needed.
+
+For a local POSIX mount, check client tools and follow your platform guide:
+
+```sh
+# Linux (OpenSSH, SSHFS, and FUSE 3):
+swarm-file-system doctor --mount
+swarm-file-system mount YOUR_PROJECT ~/anton-workspace
+
+# macOS with macFUSE 5+, SSHFS 3.7.7+, and the enabled FSKit extension:
+swarm-file-system doctor --mount --backend fskit
+swarm-file-system mount --backend fskit YOUR_PROJECT ~/anton-workspace
+```
+
+Use the command pair for your OS. On macOS, make sure the current Homebrew SSHFS
+precedes an older `/usr/local/bin/sshfs` on `PATH`. See the
+[macOS guide](mount.md#macos-client). Client checks do not install packages,
+approve extensions, or mount anything. A real mount verifies FUSE setup.
+
+Keep the mount command running. In a second terminal, run `ls ~/anton-workspace`
+and read a known file inside an allowed directory. If your role allows writes,
+create a new file there and verify its contents. The mounted root is read-only,
+and ungranted directories are absent.
+
+A healthy container checks only the SSH listener. `login`/`projects` verify authentication. Actual file operations
+verify the filesystem and role permissions.
+
+```sh
+swarm-file-system unmount ~/anton-workspace
+swarm-file-system host logs
+swarm-file-system host logs --follow
+swarm-file-system host down
+```
+
+Unmount clients before stopping the host. `down` stops the Compose deployment
+and disconnects remaining sessions. It retains private configuration and all
+PostgreSQL/R2 data. `host up` builds the recorded source and waits for readiness.
+`--build=false` reuses the existing image. Your Mac and OrbStack must stay running.
+
+`host init --port 2223` selects the localhost port (2223 is the default). It does
+not enable LAN access. The controller container is privileged inside the Docker
+Linux host so it can use FUSE and cgroups. Individual file sessions still use
+the existing restricted sandbox. Use a trusted development Docker host.
+
+## Existing bin/local deployment
+
+The earlier `make local-*` commands continue to work. To prepare the same
+storage, grants, and host identity for CLI management, run from the checkout:
+
+```sh
+swarm-file-system host init --env bin/local/storage.secret \
+  --gateway bin/local/gateway.secret --host-key bin/local/host_key.secret
+swarm-file-system host status
+```
+
+Both methods address the same Compose project, `anton-fs-local`. Only one worker
+is supported per Docker host because its cgroup parent is fixed. `host init`
+does not restart the existing worker. A subsequent `host up` may recreate it
+with the copied configuration and disconnect active mounts. Use one management
+method consistently afterward. Editing old `bin/local` files does not update
+the private copies that the CLI uses.
+
+## Troubleshooting
+
+- Docker unavailable: start OrbStack or the Linux Docker daemon, then run
+  `swarm-file-system doctor` again.
+- State directory already exists: use the existing deployment or choose a new
+  `--state-dir`. The CLI will not replace its keys or settings automatically.
+- Initialization rejects paths: project `Root` and `RunsRoot` must be clean
+  subdirectories of the configured JuiceFS mountpoint, never its root.
+- Startup fails: run `swarm-file-system host logs`. Isolation failures reject
+  execution. The worker does not fall back to host execution or local demo storage.
+- A cloud mount fails: logs identify the private container log location.
+  Connection errors there may contain credentials. Do not share that log.
+- Port 2223 is occupied: inspect `host status` and older local deployments.
+  A different port does not permit a second worker with the same cgroup parent.
+- `mkdir` at the mount root is denied: write inside a granted directory where
+  the configured role permits writes.
+
+## Earlier Make/Compose setup
+
+### One-time configuration
 
 Keep a configured `.env`, gateway JSON with actual user public keys, and a
 stable SSH host private key locally. Project `Root`, `RunsRoot`, and granted
 source directories must already exist on the initialized JuiceFS volume.
-Use [storage setup](storage.md) and the [gateway configuration](mount.md) if
-setting up a new volume. Normal startup never formats or migrates storage.
+Use [storage setup](storage.md) and the [gateway configuration](mount.md) if you
+set up a new volume. Normal startup never formats or migrates storage.
 
 Prepare private worker files:
 
@@ -28,10 +196,11 @@ python3 scripts/prepare-fly.py \
 The packager is shared with the Fly deployment, but local hosting requires no
 Fly account or CLI. It preserves users, grants, and project subdirectories,
 normalizes worker paths, and writes private files under Git-ignored `bin/local/`.
-`dashboard.secret` is unused locally. Keep the source host key and storage
-configuration backed up. The packager refuses to overwrite an existing output.
+Local hosting does not use `dashboard.secret`. Keep the source host key and
+storage configuration backed up. The packager refuses to overwrite an existing
+output.
 
-## Start and stop
+### Start and stop
 
 Run from the repository root:
 
@@ -45,44 +214,44 @@ make local-down
 `local-up` builds the hosted worker and waits for its SSH listener. Startup
 first tests local FUSE, Bubblewrap, and cgroup v2, then mounts the cloud volume
 with `--no-internal`. Missing isolation or a failed cloud mount rejects startup.
-The container restarts unless explicitly stopped, provided OrbStack is running.
-The health check confirms the listener; use a real SFTP operation to check
-storage access and permissions.
+The container restarts unless you stop it explicitly, provided OrbStack is
+running. The health check confirms the listener. Use a real SFTP operation to
+check storage access and permissions.
 
 The Compose worker has privileged access inside the OrbStack Linux VM to mount
 FUSE and manage task cgroups. Run this development setup on a trusted machine.
 Individual sessions receive scoped mounts, no network, and CPU/memory/PID limits.
 The worker supports one instance per Docker host with its fixed cgroup parent.
-Stop any earlier gateway occupying localhost port 2223 before starting it.
+Stop any earlier gateway that uses localhost port 2223 before you start it.
 
-Credentials are mounted as secret files and kept outside sandbox views. The
-cache is disposable; persistent files and session directories live on JuiceFS.
-Stopping/recreating the container leaves PostgreSQL/R2 data intact. Cloud mount
-errors stay in the private container file `/run/anton-fs/juicefs.log`.
+We mount credentials as secret files and keep them outside sandbox views. The
+cache is disposable. Persistent files and session directories live on JuiceFS.
+Stopping or recreating the container leaves PostgreSQL/R2 data intact. Cloud
+mount errors stay in the private container file `/run/anton-fs/juicefs.log`.
 
-## Connect
+### Connect
 
 Give each user their assigned username/project and `bin/local/host_key.pub`.
 They use the private login key matching their approved public key:
 
 ```sh
 make build
-bin/anton-fs login \
+bin/swarm-file-system login \
   -server 127.0.0.1:2223 \
   -user alice \
   -identity ~/.ssh/id_ed25519 \
   -host-key bin/local/host_key.pub
-bin/anton-fs projects
+bin/swarm-file-system projects
 # Linux:
-bin/anton-fs mount YOUR_PROJECT ~/anton-workspace
+bin/swarm-file-system mount YOUR_PROJECT ~/anton-workspace
 # macOS with FSKit (use this instead):
-bin/anton-fs mount -backend fskit YOUR_PROJECT ~/anton-workspace
+bin/swarm-file-system mount -backend fskit YOUR_PROJECT ~/anton-workspace
 ```
 
 On macOS 15.4+ with macFUSE 5+ and SSHFS 3.7.7+, add `-backend fskit` before
 `YOUR_PROJECT` to request the user-space backend. Enable macFUSE in **General → Login Items &
 Extensions → File System Extensions**. This avoids the kernel backend's Recovery
-Mode setup; see [FSKit setup and compatibility status](mount.md#developer-sign-in-and-mount).
+Mode setup. See [FSKit setup and compatibility status](mount.md#developer-sign-in-and-mount).
 
 The mounted root lists granted directories and is read-only. Work inside a
 writable grant such as `~/anton-workspace/frontend`, where your role permits it.
@@ -92,6 +261,6 @@ See the [Linux client guide](mount.md#linux-client) or
 [macOS client guide](mount.md#macos-client) for dependencies, login, unmounting,
 and troubleshooting. The alternative SFTP client works without FUSE.
 
-Port 2223 is bound only to localhost. Other laptops cannot connect directly;
-sharing over a LAN/VPN requires an explicit networking configuration change.
+Port 2223 binds only to localhost. Other laptops cannot connect directly.
+Sharing over a LAN/VPN requires an explicit networking configuration change.
 Your Mac and OrbStack must stay running for clients to remain connected.

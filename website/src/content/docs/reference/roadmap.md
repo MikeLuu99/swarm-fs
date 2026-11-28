@@ -8,16 +8,17 @@ swarm-file-system will provide **four ways to connect to the same RBAC filesyste
 | Milestone | Connection method | User experience | Current status |
 | --- | --- | --- | --- |
 | 1 — current | **swarm-file-system CLI** | A local filesystem for your application. | Prototype on Linux and macOS through SSH/SFTP + SSHFS. |
-| 2 — next | **swarm-file-system SDK** | Read files directly from your application. | Planned; no public application SDK/API yet. |
-| 3 | **Kubernetes CSI** | Persistent volumes for your cluster. | Planned; no swarm-file-system CSI integration yet. |
-| 4 | **S3 API** | Connect with an SDK or the AWS CLI. | Planned; no RBAC-aware S3 endpoint yet. |
+| 2 — next | **swarm-file-system SDK** | Read files directly from your application. | Planned. No public application SDK/API yet. |
+| 3 | **Kubernetes CSI** | Persistent volumes for your cluster. | Planned. No swarm-file-system CSI integration yet. |
+| 4 | **S3 API** | Connect with an SDK or the AWS CLI. | Planned. No RBAC-aware S3 endpoint yet. |
 
 ## Milestone 1: CLI mounts
 
 - [x] SSH-key login, pinned host identity, project discovery, mount, and unmount.
-- [x] User/project roles enforced through scoped mounts and sandboxed SFTP workers.
+- [x] The gateway enforces user/project roles through scoped mounts and sandboxed SFTP workers.
 - [x] Linux SSHFS/FUSE 3 and macOS SSHFS/macFUSE FSKit support.
 - [x] Separate Linux and macOS installation and mounting workflows.
+- [x] Local host CLI lifecycle, dependency checks, and pinned local login.
 - [x] Linux boundary tests and macOS FSKit file-operation checks.
 - [ ] Packaged client releases and simplified installation/onboarding.
 - [ ] Improved session expiry/reconnect UX while preserving revocation.
@@ -28,7 +29,7 @@ swarm-file-system will provide **four ways to connect to the same RBAC filesyste
 - [ ] SDK for file reads and listings, followed by role-authorized writes.
 - [ ] Delegated agent identities and scoped, revocable credentials.
 - [ ] Agent framework/MCP adapters over this access path.
-- [ ] Keep command execution inside the worker sandbox; file access must not require a local mount or macFUSE.
+- [ ] Keep command execution inside the worker sandbox. File access must not require a local mount or macFUSE.
 
 ## Milestone 3: Kubernetes CSI
 
@@ -36,7 +37,7 @@ swarm-file-system will provide **four ways to connect to the same RBAC filesyste
 - [ ] Map workload identities and PVC requests to approved projects and roles.
 - [ ] Provision read-only/read/write scoped volumes with mount lifecycle and revocation.
 - [ ] Keep metadata/object-storage credentials out of application pods.
-- [ ] Test multiple pods accessing the same project with different permissions.
+- [ ] Test multiple pods that access the same project with different permissions.
 
 ## Milestone 4: S3-compatible API
 
@@ -46,7 +47,7 @@ swarm-file-system will provide **four ways to connect to the same RBAC filesyste
 - [ ] Define supported S3 semantics and test client compatibility.
 - [ ] Keep direct R2 bucket access restricted to trusted storage components.
 
-JuiceFS stores internal chunks in R2; those objects are not the filesystem's logical filenames. This endpoint must serve the logical filesystem view.
+JuiceFS stores internal chunks in R2. Those objects are not the filesystem's logical filenames. This endpoint must serve the logical filesystem view.
 
 ## Shared requirements
 
@@ -57,7 +58,9 @@ JuiceFS stores internal chunks in R2; those objects are not the filesystem's log
 
 ## Additional roadmap
 
-- [ ] Admin UI and SSO.
+- [x] Local Astro admin dashboard for identities, SSH keys, memberships, roles,
+  reviewed policy changes, delivery status, and access previews.
+- [ ] SSO, delegated administrators, and remotely shared administration.
 - [ ] Agent collaboration, write coordination, and review/merge workflows.
 - [ ] Remote sandboxed execution with prepared dependency environments.
 - [ ] gVisor backend assessment for arbitrary code on shared company workers.
