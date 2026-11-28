@@ -12,6 +12,9 @@ export default defineConfig({
 			editLink: {
 				baseUrl: 'https://github.com/MikeLuu99/anton-fs/edit/main/website/',
 			},
+			components: {
+				ThemeProvider: './src/components/ThemeProvider.astro',
+			},
 			social: [
 				{ icon: 'github', label: 'GitHub', href: 'https://github.com/MikeLuu99/anton-fs' },
 			],
