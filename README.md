@@ -22,6 +22,7 @@ Browser SSO, an admin web UI, SDK/MCP tools, and agent orchestration are planned
 | Build the CLI and run disposable tests | [Build and test](#build-and-test) |
 | Use Neon/PostgreSQL and R2 for real persistence | [Admin: connect real storage](#admin-connect-real-storage) |
 | Connect a developer's laptop | [Developer: sign in and mount](#developer-sign-in-and-mount) |
+| Host locally in Docker / OrbStack with real cloud storage | [Local hosting](docs/local-docker.md) |
 | Host the gateway through Fly's GitHub connection | [Fly.io deployment](docs/fly.md) |
 | Run agent code inside a sandbox | [Agent execution](#agent-execution) |
 | Understand why Neon or R2 is empty | [Where is my data?](#where-is-my-data) |
