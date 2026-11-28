@@ -27,21 +27,8 @@ for name in JUICEFS_BIN META_URL META_PASSWORD R2_ENDPOINT R2_BUCKET \
         exit 1
     fi
 done
-if [[ $META_URL != postgres://* ]]; then
-    echo "META_URL must select the postgres metadata engine" >&2
-    exit 1
-fi
-# Keep the database password out of process arguments; JuiceFS reads META_PASSWORD.
-authority=${META_URL#postgres://}
-userinfo=${authority%%@*}
-if [[ $authority != *@* || $userinfo == *:* ]]; then
-    echo "use a password-free postgres://user@host/database URL and META_PASSWORD" >&2
-    exit 1
-fi
-case "$R2_ENDPOINT" in
-    https://*.r2.cloudflarestorage.com) ;;
-    *) echo "R2_ENDPOINT must be an HTTPS R2 S3 endpoint without a trailing slash" >&2; exit 1 ;;
-esac
+source "$(dirname "${BASH_SOURCE[0]}")/storage-urls.sh"
+validate_storage_urls
 if [[ $JUICEFS_MOUNTPOINT != /* || $JUICEFS_MOUNTPOINT == / || $JUICEFS_CACHE_DIR != /* ]]; then
     echo "mountpoint and cache must be absolute paths; the mountpoint cannot be /" >&2
     exit 1

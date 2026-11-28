@@ -30,7 +30,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     rm -rf /var/lib/apt/lists/* && mkdir -p /run/anton-fs
 COPY --from=build /out/ /usr/local/bin/
 COPY --from=gvisor /opt/gvisor/ /usr/local/bin/
-COPY scripts/storage.sh /opt/anton-fs/storage.sh
+COPY scripts/storage.sh scripts/storage-urls.sh /opt/anton-fs/
 WORKDIR /opt/anton-fs
 ENTRYPOINT ["bash", "/opt/anton-fs/storage.sh"]
 CMD ["check", "/run/anton-fs/storage.env"]

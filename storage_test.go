@@ -17,6 +17,8 @@
 package main
 
 import (
+	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -54,6 +56,13 @@ func TestStorageSetup(t *testing.T) {
 		{name: "unsupported isolation", action: "mount", help: "--hide-internal", wantFailure: true},
 		{name: "wrong metadata engine", action: "mount", change: "META_URL=sqlite3:///tmp/test.db", wantFailure: true},
 		{name: "password in arguments", action: "mount", change: "META_URL=postgres://user:secret@db/juicefs", wantFailure: true},
+		{name: "query password", action: "mount", change: "META_URL='postgres://user@db/juicefs?password=private-invalid-value'", wantFailure: true},
+		{name: "encoded query password", action: "mount", change: "META_URL='postgres://user@db/juicefs?%70assword=private-invalid-value'", wantFailure: true},
+		{name: "query after sslmode", action: "mount", change: "META_URL='postgres://user@db/juicefs?sslmode=require&password=private-invalid-value'", wantFailure: true},
+		{name: "R2 credentials", action: "format-new", change: fmt.Sprintf("R2_ENDPOINT=https://%s@account.r2.cloudflarestorage.com", url.UserPassword("object-access-key", "object-secret-key")), wantFailure: true},
+		{name: "R2 path", action: "format-new", change: "R2_ENDPOINT=https://account.r2.cloudflarestorage.com/private-invalid-value", wantFailure: true},
+		{name: "R2 query", action: "format-new", change: "R2_ENDPOINT='https://account.r2.cloudflarestorage.com?token=private-invalid-value'", wantFailure: true},
+		{name: "multiple safe query options", action: "check", change: "META_URL='postgres://user@db/juicefs?sslmode=require&channel_binding=require&connect_timeout=10'"},
 		{name: "cache exposed", action: "mount", change: "JUICEFS_CACHE_DIR=$JUICEFS_MOUNTPOINT/cache", wantFailure: true},
 		{name: "insecure R2 endpoint", action: "format-new", change: "R2_ENDPOINT=http://account.r2.cloudflarestorage.com", wantFailure: true},
 		{name: "missing password on check", action: "check", change: "unset META_PASSWORD", wantFailure: true},

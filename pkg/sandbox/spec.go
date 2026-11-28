@@ -171,6 +171,9 @@ func (p Policy) Prepare(agent string, command []string) (Spec, string, error) {
 		if err := realDirectory(state); err != nil {
 			return Spec{}, "", err
 		}
+		if err := privateStateDirectory(state); err != nil {
+			return Spec{}, "", err
+		}
 		s.Mounts = append(s.Mounts, Mount{Source: state, Target: "/project/state", Writable: true})
 		if err := s.validate(false); err != nil {
 			return Spec{}, "", err

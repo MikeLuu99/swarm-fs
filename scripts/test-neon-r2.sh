@@ -33,6 +33,7 @@ for phase in write read; do
     if ! docker run --rm --privileged --cgroupns=host \
         --mount type=bind,source=/sys/fs/cgroup,target=/sys/fs/cgroup \
         --mount type=bind,source="$storage_config",target=/run/storage.env,readonly \
+        --mount type=bind,source="$PWD/scripts/storage-urls.sh",target=/run/storage-urls.sh,readonly \
         --mount type=bind,source="$tempdir/sandbox.test",target=/sandbox.test,readonly \
         --mount type=bind,source="$tempdir/mount.test",target=/mount.test,readonly \
         --mount type=bind,source="$tempdir/anton-fs",target=/anton-fs,readonly \
@@ -45,10 +46,9 @@ for phase in write read; do
 set -a
 source /run/storage.env
 set +a
-[[ $META_URL == postgres://* && -n $META_PASSWORD && $R2_ENDPOINT == https://*.r2.cloudflarestorage.com && -n $R2_BUCKET ]]
-authority=${META_URL#postgres://}
-userinfo=${authority%%@*}
-[[ $authority == *@* && $userinfo != *:* ]]
+[[ -n $META_PASSWORD && -n $R2_BUCKET ]]
+source /run/storage-urls.sh
+validate_storage_urls
 [[ $SWARM_REMOTE_RUN =~ ^swarm-validation-[0-9]{8}T[0-9]{6}Z-[0-9]+-[0-9]+$ ]]
 export SANDBOX_DATA_PARENT=/mnt/$SWARM_REMOTE_RUN
 mounted=0

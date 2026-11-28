@@ -213,3 +213,57 @@ func TestPersistentAgentState(t *testing.T) {
 		t.Fatal("shared state root accepted")
 	}
 }
+
+func TestExistingAgentStatePermissions(t *testing.T) {
+	for _, mode := range []os.FileMode{0700, 0755, 0770, 0711} {
+		t.Run(mode.String(), func(t *testing.T) {
+			p := testPolicy(t)
+			p.StateRoot = filepath.Join(filepath.Dir(p.Root), "state")
+			state := filepath.Join(p.StateRoot, "alice")
+			if err := os.MkdirAll(state, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(state, mode); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Join(p.RuntimeRoot, "project/state"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			marker := filepath.Join(state, "checkpoint")
+			if err := os.WriteFile(marker, []byte("preserve"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			_, _, err := p.Prepare("alice", []string{"/bin/sh"})
+			if (err == nil) != (mode == 0700) {
+				t.Fatalf("mode %o: %v", mode, err)
+			}
+			info, err := os.Stat(state)
+			if err != nil || info.Mode().Perm() != mode {
+				t.Fatal("existing permissions changed")
+			}
+			if data, err := os.ReadFile(marker); err != nil || string(data) != "preserve" {
+				t.Fatal("checkpoint changed")
+			}
+			runs, err := os.ReadDir(p.RunsRoot)
+			if err != nil || (mode != 0700 && len(runs) != 0) {
+				t.Fatal("unsafe state created a run")
+			}
+		})
+	}
+}
+
+func TestAgentStateRejectsForeignOwner(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("changing ownership requires root")
+	}
+	state := t.TempDir()
+	if err := os.Chmod(state, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(state, 12345, -1); err != nil {
+		t.Fatal(err)
+	}
+	if err := privateStateDirectory(state); err == nil {
+		t.Fatal("foreign-owned state accepted")
+	}
+}
