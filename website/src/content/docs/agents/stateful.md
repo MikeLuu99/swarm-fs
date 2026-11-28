@@ -39,6 +39,8 @@ The hosted runtime creates the empty `/project/state` mount target automatically
 
 When an authenticated identity opens a session, the controller creates or reuses `StateRoot/<identity>`. The controller binds only that directory read/write at `/project/state`. The SFTP/SSHFS view exposes it as `/state`. Role grants must not overlap that reserved target when state is enabled.
 
+Existing per-identity state directories must be owned by the controller account with mode `0700`, without set-ID or sticky bits. An unsafe directory causes session preparation to fail. The controller does not change existing ownership, permissions, or contents. An administrator must inspect and explicitly repair the directory before retrying.
+
 Two identities with the same role receive different state directories. Reusing an identity shares its state. Issue a distinct identity to each logical agent. Use a separate StateRoot for every project.
 
 Renaming an identity does not move its old state. The administrator owns retention and deliberate migration.

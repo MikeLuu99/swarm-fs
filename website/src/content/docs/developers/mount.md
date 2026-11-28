@@ -110,3 +110,5 @@ sftp -P 2222 -i "$HOME/.ssh/anton-fs" alice+acme@fs.company.com
 ```
 
 Use a trusted, pinned host key for this connection too. The swarm-fs CLI handles host-key pinning. Direct SFTP uses OpenSSH's known-hosts configuration.
+
+Malformed SFTP OPEN and SETSTAT attributes return `SSH_FX_BAD_MESSAGE` before changing any files. The isolated worker keeps the session usable for subsequent valid requests.

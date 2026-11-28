@@ -148,6 +148,10 @@ func (fs *filesystem) Fileread(r *sftp.Request) (io.ReaderAt, error)  { return f
 func (fs *filesystem) Filewrite(r *sftp.Request) (io.WriterAt, error) { return fs.OpenFile(r) }
 
 func (fs *filesystem) OpenFile(r *sftp.Request) (sftp.WriterAtReaderAt, error) {
+	attrs := r.Attributes()
+	if attrs == nil {
+		return nil, sftp.ErrSSHFxBadMessage
+	}
 	root, name, err := fs.resolve(r.Filepath)
 	if err != nil {
 		return nil, err
@@ -178,7 +182,7 @@ func (fs *filesystem) OpenFile(r *sftp.Request) (sftp.WriterAtReaderAt, error) {
 	}
 	mode := os.FileMode(0644)
 	if r.AttrFlags().Permissions {
-		mode = r.Attributes().FileMode().Perm()
+		mode = attrs.FileMode().Perm()
 	}
 	file, err := root.OpenFile(name, flags, mode)
 	if err != nil {
@@ -249,6 +253,9 @@ func (fs *filesystem) Filecmd(r *sftp.Request) error {
 		return root.Rename(name, target)
 	case "Setstat":
 		flags, attrs := r.AttrFlags(), r.Attributes()
+		if attrs == nil {
+			return sftp.ErrSSHFxBadMessage
+		}
 		// RequestServer cannot preserve all handle-based attribute requests.
 		// Reject empty/unsupported attributes rather than claim a successful update.
 		if flags.UidGid {

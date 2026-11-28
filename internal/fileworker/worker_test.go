@@ -17,12 +17,15 @@
 package fileworker
 
 import (
+	"bytes"
+	"encoding/binary"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/pkg/sftp"
 )
@@ -194,5 +197,87 @@ func TestSFTPFilesAndConfinement(t *testing.T) {
 	}
 	if err := c.RemoveDirectory("/frontend/sub"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Send raw packets because the SFTP client always serializes complete attributes.
+func TestTruncatedSFTPAttributes(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "frontend"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(root, "frontend/file")
+	if err := os.WriteFile(file, []byte("unchanged"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	server, client := net.Pipe()
+	done := make(chan error, 1)
+	go func() { done <- Serve(root, []string{"frontend"}, server, server); _ = server.Close() }()
+	t.Cleanup(func() {
+		_ = client.Close()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+	if err := client.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	exchange := func(packet []byte) []byte {
+		t.Helper()
+		framed := binary.BigEndian.AppendUint32(nil, uint32(len(packet)))
+		framed = append(framed, packet...)
+		if _, err := client.Write(framed); err != nil {
+			t.Fatal(err)
+		}
+		var header [4]byte
+		if _, err := io.ReadFull(client, header[:]); err != nil {
+			t.Fatal(err)
+		}
+		length := binary.BigEndian.Uint32(header[:])
+		if length > 1<<20 {
+			t.Fatal("oversized reply")
+		}
+		reply := make([]byte, length)
+		if _, err := io.ReadFull(client, reply); err != nil {
+			t.Fatal(err)
+		}
+		return reply
+	}
+	if reply := exchange([]byte{1, 0, 0, 0, 3}); len(reply) < 5 || reply[0] != 2 {
+		t.Fatal("missing version reply")
+	}
+	name := "/frontend/file"
+	id := uint32(0)
+	for _, kind := range []byte{3, 9} { // OPEN, SETSTAT
+		for _, attr := range []struct {
+			flags uint32
+			size  int
+		}{{1, 8}, {2, 8}, {4, 4}, {8, 8}, {15, 28}, {0x80000000, 4}} {
+			for size := 0; size < attr.size; size++ {
+				id++
+				packet := binary.BigEndian.AppendUint32([]byte{kind}, id)
+				packet = binary.BigEndian.AppendUint32(packet, uint32(len(name)))
+				packet = append(packet, name...)
+				if kind == 3 {
+					packet = binary.BigEndian.AppendUint32(packet, 2|8|16)
+				} // write/create/truncate
+				packet = binary.BigEndian.AppendUint32(packet, attr.flags)
+				packet = append(packet, make([]byte, size)...)
+				reply := exchange(packet)
+				if len(reply) < 9 || reply[0] != 101 || binary.BigEndian.Uint32(reply[1:5]) != id || binary.BigEndian.Uint32(reply[5:9]) != 5 {
+					t.Fatalf("kind %d flags %x size %d: expected BAD_MESSAGE, got %x", kind, attr.flags, size, reply)
+				}
+				if data, err := os.ReadFile(file); err != nil || !bytes.Equal(data, []byte("unchanged")) {
+					t.Fatal("malformed request mutated file")
+				}
+			}
+		}
+	}
+	// A bad request must leave the same session usable.
+	packet := binary.BigEndian.AppendUint32([]byte{17}, id+1) // STAT
+	packet = binary.BigEndian.AppendUint32(packet, uint32(len(name)))
+	packet = append(packet, name...)
+	if reply := exchange(packet); len(reply) < 5 || reply[0] != 105 {
+		t.Fatalf("valid stat failed: %x", reply)
 	}
 }

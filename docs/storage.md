@@ -36,6 +36,8 @@ JuiceFS reads the password from the environment. This keeps it out of command
 arguments. You do not need a separate password file.
 You supply R2 access keys through the environment when you format a new volume.
 
+Only connection settings belong in `META_URL`: `sslmode`, `sslrootcert`, `sslcert`, `sslkey`, `connect_timeout`, `channel_binding`, `application_name`, and `search_path`. Other query parameters, including `password`, are rejected. Keep authentication secrets in `META_PASSWORD`. Set `R2_ENDPOINT` to the bare HTTPS account endpoint; user information, ports, paths, queries, and fragments are rejected. Validation errors do not echo the rejected URLs.
+
 For a root `.env` file, pass its absolute path to the helper, for example:
 
 ```sh

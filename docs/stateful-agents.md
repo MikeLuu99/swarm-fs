@@ -33,6 +33,8 @@ Provision those directories explicitly with the trusted storage worker. They mus
 
 When an authenticated identity opens a session, the controller creates or reuses `StateRoot/<identity>` and binds only that directory read/write at `/project/state`. The SFTP/SSHFS view exposes it as `/state`. Role grants may not overlap that reserved target when state is enabled. Two identities with the same role receive different state directories. If you reuse an identity, you share its state intentionally. Issue a distinct identity to each logical agent. Use a separate StateRoot for every project. If you rename an identity, its old state does not move. Retention and deliberate migration belong to the administrator.
 
+Existing per-identity state directories must be owned by the controller account with mode `0700`, without set-ID or sticky bits. An unsafe directory causes session preparation to fail. The controller does not change existing ownership, permissions, or contents. An administrator must inspect and explicitly repair the directory before retrying.
+
 State survives disconnects, cancellation, and new task runs. `/work` and `/output` remain unique per run and do not replace persistent state. A stateful session still needs normal project membership and valid role grants. When the controller revokes access, it does not delete saved state. Multiple sessions of the same identity can access the same state. Checkpoint versioning/locking and conflict resolution remain application responsibilities.
 
 Suggested contents (ordinary files that the agent creates):

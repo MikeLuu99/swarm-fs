@@ -528,6 +528,17 @@ func storageConfig(settings map[string]string) (string, string, error) {
 	if _, password := u.User.Password(); password {
 		return "", "", fmt.Errorf("keep the PostgreSQL password in META_PASSWORD, outside META_URL")
 	}
+	query, err := url.ParseQuery(u.RawQuery)
+	if err != nil || u.Fragment != "" {
+		return "", "", fmt.Errorf("invalid META_URL query or fragment")
+	}
+	for key := range query {
+		switch key {
+		case "sslmode", "sslrootcert", "sslcert", "sslkey", "connect_timeout", "channel_binding", "application_name", "search_path":
+		default:
+			return "", "", fmt.Errorf("unsupported META_URL parameter; keep credentials in META_PASSWORD")
+		}
+	}
 	endpoint := settings["R2_ENDPOINT"]
 	u, err = url.Parse(endpoint)
 	if err != nil || u.Scheme != "https" || !strings.HasSuffix(u.Hostname(), ".r2.cloudflarestorage.com") || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil || u.Port() != "" {

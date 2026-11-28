@@ -61,6 +61,20 @@ class BundleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             prepare.make_bundle(self.env, self.cfg, b"key")
 
+    def test_reject_credentials_and_unsafe_endpoints(self):
+        for key, value in (
+            ("META_URL", "postgres://user@example.invalid/db?password=do-not-print"),
+            ("META_URL", "postgres://user@example.invalid/db?sslmode=require&%70assword=do-not-print"),
+            ("R2_ENDPOINT", "https://{}@example.r2.cloudflarestorage.com".format(":".join(("access", "do-not-print")))),
+            ("R2_ENDPOINT", "https://example.r2.cloudflarestorage.com?token=do-not-print"),
+            ("R2_ENDPOINT", "https://example.r2.cloudflarestorage.com/path"),
+        ):
+            with self.subTest(key=key, value=value):
+                env = dict(self.env, **{key: value})
+                with self.assertRaises(ValueError) as raised:
+                    prepare.make_bundle(env, self.cfg, b"key")
+                self.assertNotIn("do-not-print", str(raised.exception))
+
     def test_source_errors_do_not_print_credentials(self):
         with tempfile.TemporaryDirectory() as directory:
             env = Path(directory) / "storage.secret"
