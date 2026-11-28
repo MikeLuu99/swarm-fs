@@ -112,3 +112,9 @@ docker run --rm --privileged --cgroupns=host --network none \
 ```
 
 Run the privileged check only in a disposable Linux VM or development container host. It enables controllers. It creates and removes a dedicated cgroup parent.
+
+## Delegated cgroup roots and optional state
+
+Set `ANTONFS_CGROUP_ROOT` only when the Linux worker has a different writable cgroup v2 delegation. The entrypoint uses `<root>/anton-fs-tasks` for both preflight and the served gateway. Its trusted `serve -cgroup-parent PATH` override remains in effect when the policy reloads; the source policy file is not rewritten.
+
+The secret packager remaps an optional nonempty `StateRoot` into `/srv/juicefs`, with the same scope checks as `Root` and `RunsRoot`. Omitted or empty state roots stay disabled. A project without roles can remain provisioned but grants no filesystem access until an administrator assigns a role and membership.

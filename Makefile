@@ -51,6 +51,8 @@ test-neon-r2: worker-build
 
 test-deploy:
 	python3 scripts/test-prepare-fly.py
+	python3 scripts/test-worker-scripts.py
+	bash -n scripts/test-linux.sh
 	bash -n deploy/fly/entrypoint.sh
 	bash -n scripts/test-neon-r2.sh
 

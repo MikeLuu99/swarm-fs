@@ -41,6 +41,8 @@ The dashboard edits access to **existing** project directories. It does not crea
 
 ## Saving and enforcing changes
 
+Policy saves and delivery run in order. A pending worker delivery does not block sign-in, sign-out, policy reads, access checks, or board requests. The dashboard reports the saved revision as pending until delivery finishes. Delivery verifies the read-only mounted policy and prepares its runtime targets; the gateway continues reading that canonical file.
+
 The API uses the same gateway configuration decoder as the SSH server. It validates the proposed policy and rejects unsafe or overlapping grants. It checks the browser's base revision. It then replaces the private policy file atomically with mode `600`. A newer revision from another browser or an external tool produces a conflict. The API does not silently overwrite the file.
 
 For the default local deployment, the dashboard then confirms delivery to the running Compose gateway. The trusted runtime prepares new grant mount targets. The response distinguishes:

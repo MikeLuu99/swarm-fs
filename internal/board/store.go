@@ -19,6 +19,7 @@
 package board
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -421,7 +422,11 @@ SELECT ?,?,coalesce(max(id),0)+1,?,?,?,?,?,?,? FROM messages WHERE namespace=? A
 }
 
 func Decode(reader io.Reader, value any) error {
-	d := json.NewDecoder(io.LimitReader(reader, MaxRequestBytes+1))
+	data, err := io.ReadAll(io.LimitReader(reader, MaxRequestBytes+1))
+	if err != nil || len(data) > MaxRequestBytes {
+		return fmt.Errorf("expected one bounded board request")
+	}
+	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
 	if err := d.Decode(value); err != nil {
 		return fmt.Errorf("invalid board request")

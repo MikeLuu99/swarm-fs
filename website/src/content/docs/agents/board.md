@@ -62,3 +62,5 @@ Back up a stopped database or use a coordinated SQLite backup. Copying only the 
 Backups, replication, and retention automation remain future work. The gateway does not migrate or import an existing database automatically.
 
 This design borrows local SQLite, cursors, and retry-safe posts from [Hugging Face msgboard](https://github.com/huggingface/msgboard). It uses this project's existing SSH identity and membership model. See also [SQLite WAL limitations](https://sqlite.org/wal.html) and [stateful agents](/swarm-fs/agents/stateful/).
+
+Board RPC accepts at most 128 KiB for the entire JSON request, including trailing whitespace. An oversized request is rejected even when its initial JSON object is valid. Unknown fields and additional JSON objects are rejected.

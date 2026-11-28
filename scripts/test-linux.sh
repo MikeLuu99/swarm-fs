@@ -12,9 +12,16 @@ tempdir=$(mktemp -d "${TMPDIR:-/tmp}/anton-fs-linux.XXXXXX")
 cache_data=
 cache_blocks=
 cleanup() {
-    if [[ -n $cache_data ]]; then docker volume rm "$cache_data" >/dev/null; fi
-    if [[ -n $cache_blocks ]]; then docker volume rm "$cache_blocks" >/dev/null; fi
-    rm -rf "$tempdir"
+    local status=$?
+    trap - EXIT
+    if [[ -n $cache_data ]]; then
+        docker volume rm "$cache_data" >/dev/null || { [[ $status != 0 ]] || status=1; }
+    fi
+    if [[ -n $cache_blocks ]]; then
+        docker volume rm "$cache_blocks" >/dev/null || { [[ $status != 0 ]] || status=1; }
+    fi
+    rm -rf "$tempdir" || { [[ $status != 0 ]] || status=1; }
+    exit "$status"
 }
 trap cleanup EXIT
 
