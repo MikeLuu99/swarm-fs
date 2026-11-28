@@ -29,7 +29,9 @@ import (
 	"regexp"
 	"strings"
 
+	"anton-fs/internal/board"
 	"anton-fs/pkg/sandbox"
+
 	"golang.org/x/crypto/ssh"
 )
 
@@ -46,6 +48,7 @@ type Config struct {
 	Runner            sandbox.BubblewrapRunner
 	Users             map[string]User
 	Projects          map[string]sandbox.Policy
+	Board             *board.Config `json:",omitempty"`
 }
 
 type User struct {
@@ -64,6 +67,11 @@ func ReadConfig(file string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	return DecodeConfig(data)
+}
+
+// DecodeConfig validates a trusted policy before it is written or served.
+func DecodeConfig(data []byte) (*Config, error) {
 	var cfg Config
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
@@ -78,6 +86,21 @@ func ReadConfig(file string) (*Config, error) {
 	}
 	if cfg.Listen == "" || cfg.MaxSessionSeconds < 1 || cfg.MaxSessionSeconds > 86400 || cfg.MaxConnections < 1 || cfg.MaxConnections > 4096 {
 		return nil, fmt.Errorf("listen address, session lifetime (1..86400 seconds), and connection limit (1..4096) required")
+	}
+	if cfg.Board != nil {
+		if err := cfg.Board.Validate(); err != nil {
+			return nil, err
+		}
+		for _, project := range cfg.Projects {
+			for _, root := range []string{project.Root, project.RunsRoot, project.RuntimeRoot, project.StateRoot} {
+				if root == "" {
+					continue
+				}
+				if root == cfg.Board.Directory || strings.HasPrefix(cfg.Board.Directory, strings.TrimSuffix(root, "/")+"/") || strings.HasPrefix(root, cfg.Board.Directory+"/") {
+					return nil, fmt.Errorf("board storage must be separate from project data, runs, and runtimes")
+				}
+			}
+		}
 	}
 	for project, p := range cfg.Projects {
 		if !identifier.MatchString(project) || len(p.Agents) != 0 {
@@ -159,7 +182,8 @@ func (c *Config) authorize(login string, key ssh.PublicKey) (access, error) {
 		Policy   sandbox.Policy
 		Worker   string
 		Lifetime int
-	}{user, a.policy, c.WorkerExecutable, c.MaxSessionSeconds})
+		Board    *board.Config
+	}{user, a.policy, c.WorkerExecutable, c.MaxSessionSeconds, c.Board})
 	if err != nil {
 		return access{}, errors.New("cannot resolve access policy")
 	}

@@ -8,8 +8,8 @@ PostgreSQL credentials and R2 keys stay on the worker.
 This prototype uses administrator-approved SSH public keys. Browser SSO, an admin
 web interface, and automatic client installation are future work. Developers
 need the anton-fs binary, OpenSSH, SSHFS, and their platform's FUSE support.
-When running from a source checkout, use `bin/anton-fs` in place of `anton-fs`,
-or install the built binary on your PATH.
+When you run from a source checkout, use `bin/swarm-file-system` in place of
+`anton-fs`, or install the built binary on your PATH.
 
 ## Administrator: prepare the gateway
 
@@ -30,14 +30,14 @@ chmod 600 "$HOME/.config/anton-fs-server/gateway.json"
 ```
 
 Keep the private host key readable only by the service account. Distribute its
-`.pub` file to developers through a trusted company channel; clients pin this
-key rather than trusting an unauthenticated first connection.
+`.pub` file to developers through a trusted company channel. Clients pin this
+key instead of trusting an unauthenticated first connection.
 
 Edit the copied configuration:
 
 | Field | Meaning |
 | --- | --- |
-| `Listen` | SSH listener; the example binds only to localhost |
+| `Listen` | SSH listener. The example binds only to localhost. |
 | `HostKeyFile` | Absolute path to the private host key just generated |
 | `WorkerExecutable` | Executable **inside the sandbox runtime**, normally `/usr/local/bin/anton-fs` |
 | `MaxSessionSeconds` | Maximum connection lifetime, from 1 to 86400 seconds |
@@ -49,9 +49,9 @@ Edit the copied configuration:
 Replace both example public-key placeholders with developers' actual `.pub`
 contents, or remove unused users. Use ordinary SSH public keys without
 `authorized_keys` options or certificates. `Projects` policies must not contain
-`Agents`; the gateway derives that mapping from the authenticated user's
+`Agents`. The gateway derives that mapping from the authenticated user's
 membership. User and project names may contain letters, digits, underscores, and
-hyphens, must start with a letter or digit, and are limited to 64 characters.
+hyphens, must start with a letter or digit, and must not exceed 64 characters.
 
 The example grants Alice frontend read/write access and Bob frontend read-only
 plus backend read/write access. A user's project membership can assign multiple
@@ -63,17 +63,17 @@ start the gateway as the trusted controller account:
 
 ```sh
 make build
-bin/anton-fs serve -config "$HOME/.config/anton-fs-server/gateway.json"
+bin/swarm-file-system serve -config "$HOME/.config/anton-fs-server/gateway.json"
 ```
 
-The service speaks SSH, not HTTP. It accepts only project discovery and SFTP;
-remote shells, arbitrary commands, forwarding, PTYs, and agent forwarding are
-not provided. The worker uses the controller's existing POSIX access to JuiceFS.
+The service speaks SSH, not HTTP. It accepts only project discovery and SFTP.
+It does not provide remote shells, arbitrary commands, forwarding, PTYs, or agent
+forwarding. The worker uses the controller's existing POSIX access to JuiceFS.
 It does not impersonate a developer's host UID.
 
 The worker image also contains the gateway binary. Provision FUSE, namespaces,
-and cgroup delegation before using it as a server; its default container command
-still only checks storage settings.
+and cgroup delegation before you use the image as a server. Its default container
+command still only checks storage settings.
 
 ## Developer: sign in and mount
 
@@ -95,11 +95,11 @@ Review the shared setup, then follow the [Linux](#linux-client) or
 For local hosting, first start the
 [Docker / OrbStack worker](local-docker.md). Its endpoint is `127.0.0.1:2223`
 and the project in our prepared local environment is `remote`. The examples
-below use `fs.company.com:2222` and `acme`; substitute your actual values.
+below use `fs.company.com:2222` and `acme`. Substitute your actual values.
 
 ### Shared setup: CLI, identity, and login
 
-Run from the repository root. Building requires Go 1.26+:
+Run from the repository root. The build requires Go 1.26+:
 
 ```sh
 make build
@@ -107,7 +107,7 @@ make build
 
 An admin supplies your gateway address, username, project membership, and
 **gateway host public key**. Give the admin your login key's **public** `.pub`
-file. Your private key stays on your machine. After installing your platform's
+file. Your private key stays on your machine. After you install your platform's
 dependencies below, create a dedicated key if needed:
 
 ```sh
@@ -118,12 +118,12 @@ If that key has a passphrase, load it first with
 `ssh-add "$HOME/.ssh/anton-fs"`. Connections use batch mode and do not prompt
 for passwords or passphrases.
 
-`login` verifies the pinned host key before saving a mode-0600 profile with the
+`login` verifies the pinned host key before it saves a mode-0600 profile with the
 endpoint, username, host public key, and private-key **path**. The default file
 is `anton-fs/client.json` under the OS user-configuration directory. For another
 identity, use `-profile /absolute/path/client.json` on `login`, `projects`, and
-`mount`, before positional arguments. Never obtain the host key by blindly
-trusting the first network connection.
+`mount`, before positional arguments. Never get the host key by blindly trusting
+the first network connection.
 
 ### Linux client
 
@@ -137,17 +137,17 @@ command -v fusermount3
 ```
 
 For other distributions, install the equivalent packages. `/dev/fuse` must be
-available. These instructions assume a Linux host; mounting inside another
+available. These instructions assume a Linux host. Mounting inside another
 container also requires that container to have FUSE device/mount permissions.
 
 Authenticate, list projects, and mount as your normal user:
 
 ```sh
-bin/anton-fs login -server fs.company.com:2222 -user alice \
+bin/swarm-file-system login -server fs.company.com:2222 -user alice \
   -identity "$HOME/.ssh/anton-fs" -host-key ./anton-fs-host-key.pub
-bin/anton-fs projects
+bin/swarm-file-system projects
 mkdir -p "$HOME/acme"
-bin/anton-fs mount acme "$HOME/acme"
+bin/swarm-file-system mount acme "$HOME/acme"
 ```
 
 Leave the command running. From another terminal, use a granted directory:
@@ -164,7 +164,7 @@ cd ~
 /absolute/path/to/anton-fs/bin/anton-fs unmount "$HOME/acme"
 ```
 
-Linux uses the platform default backend; do not pass `-backend fskit`.
+Linux uses the platform default backend. Do not pass `-backend fskit`.
 
 ### macOS client
 
@@ -195,15 +195,15 @@ Recovery Mode or a lower startup security setting. See
 Authenticate, list projects, and mount as your normal user, without `sudo`:
 
 ```sh
-bin/anton-fs login -server fs.company.com:2222 -user alice \
+bin/swarm-file-system login -server fs.company.com:2222 -user alice \
   -identity "$HOME/.ssh/anton-fs" -host-key ./anton-fs-host-key.pub
-bin/anton-fs projects
+bin/swarm-file-system projects
 mkdir -p "$HOME/acme"
-bin/anton-fs mount -backend fskit acme "$HOME/acme"
+bin/swarm-file-system mount -backend fskit acme "$HOME/acme"
 ```
 
-Leave the command running. The volume is named **anton** in Finder; its path
-remains `~/acme`. Open that directory from Finder, an editor, or another terminal.
+Leave the command running. Finder names the volume **anton**. Its path remains
+`~/acme`. Open that directory from Finder, an editor, or another terminal.
 To unmount, leave the directory and close open files, then run:
 
 ```sh
@@ -212,16 +212,17 @@ cd ~
 ```
 
 Omitting `-backend fskit` uses SSHFS's platform default, which can trigger
-macFUSE kernel-extension approval. Users choosing the kernel backend should
+macFUSE kernel-extension approval. Users who choose the kernel backend should
 follow [macFUSE's kernel setup](https://github.com/macfuse/macfuse/wiki/Getting-Started).
 The client never switches backends after a failure. FSKit has performance and
-feature limitations; validate your application's operations before relying on it.
+feature limitations. Validate your application's operations before you rely on it.
 
 ### Expected access and troubleshooting
 
 The mountpoint must be an empty real directory. The export strips `/project`:
-`/project/frontend` becomes `frontend/` under the mount. Only project grants are
-exported; runtime files, `/memory`, `/inputs`, `/work`, and `/output` are absent.
+`/project/frontend` becomes `frontend/` under the mount. The export includes only
+project grants. Runtime files, `/memory`, `/inputs`, `/work`, and `/output` are
+absent.
 
 **The mounted root is read-only.** Create files and directories inside a writable
 grant, such as `frontend/`. With the example frontend role:
@@ -231,8 +232,8 @@ cd "$HOME/acme/frontend"
 mkdir my-test
 ```
 
-A denied directory is hidden. The backend role can read frontend but cannot
-write there. Mounting does not expand the permissions assigned by your admin.
+A denied directory stays hidden. The backend role can read frontend but cannot
+write there. Mounting does not expand the permissions that your admin assigns.
 
 | Symptom | What to check |
 | --- | --- |
@@ -245,9 +246,9 @@ write there. Mounting does not expand the permissions assigned by your admin.
 | `Resource busy` during unmount | Run `cd ~` in terminals using the mount and close files/editor windows. Retry a normal unmount. |
 | Connection refused on localhost:2223 | Start OrbStack and run `make local-status` / `make local-up`. |
 
-Ctrl-C in the foreground command also attempts a clean unmount. Failed unmounts
-are reported. Never delete the mountpoint to unmount it. Connections expire at
-the configured session lifetime; after expiry, unmount and mount again.
+Ctrl-C in the foreground command also attempts a clean unmount. The client
+reports failed unmounts. Never delete the mountpoint to unmount it. Connections
+expire at the configured session lifetime. After expiry, unmount and mount again.
 
 If you only need file transfers, SFTP requires no FUSE driver on either platform:
 
@@ -256,19 +257,19 @@ sftp -P 2222 -i "$HOME/.ssh/anton-fs" alice+acme@fs.company.com
 ```
 
 Use a trusted, pinned host key for this connection too. The anton-fs CLI already
-handles host-key pinning; direct SFTP uses OpenSSH's known-hosts configuration.
+handles host-key pinning. Direct SFTP uses OpenSSH's known-hosts configuration.
 
 ## Revocation and connection lifecycle
 
-The gateway re-reads the configuration when authenticating and every two seconds
-for active connections. Removing a key, removing project membership, or changing
-a user's membership or selected project policy disconnects affected sessions and
-cancels their sandbox workers. An unreadable or invalid configuration disconnects
-active clients and rejects new authentication. Replace configuration files
-atomically after editing a separate copy.
+The gateway re-reads the configuration during authentication and every two
+seconds for active connections. If you remove a key, remove project membership,
+or change a user's membership or selected project policy, the gateway disconnects
+affected sessions and cancels their sandbox workers. An unreadable or invalid
+configuration disconnects active clients and rejects new authentication. Replace
+configuration files atomically after you edit a separate copy.
 
 Every connection expires after `MaxSessionSeconds`. An approved key can establish
-a new connection afterward; this is a bounded session, not an expiring SSH key.
+a new connection afterward. This is a bounded session, not an expiring SSH key.
 The client does not reconnect automatically. After expiry or a permission change,
 unmount and mount again. Changes to the listener, host key, connection cap, or
 runner provisioning require a gateway restart.
@@ -281,25 +282,25 @@ bytes already read or copied to a laptop.
 ## Filesystem semantics and agent boundaries
 
 The server's read-only mounts enforce write restrictions regardless of local
-SSHFS options. Each granted directory is additionally confined with `os.Root`;
-relative symlinks work within a grant. Absolute symlinks, symlinks escaping a
-grant, cross-grant hard links, and cross-grant renames are unsupported.
+SSHFS options. The server also confines each granted directory with `os.Root`.
+Relative symlinks work within a grant. Absolute symlinks, symlinks escaping a
+grant, cross-grant hard links, and cross-grant renames are not supported.
 
 This is an SFTP filesystem view, not complete POSIX parity with a native JuiceFS
 mount. Ownership changes, extended attributes, cross-client POSIX file locking,
-and the SFTP `fsync` and `statvfs` extensions are unsupported. Some handle-based
-attribute updates are rejected. Directory creation uses the worker's default
-mode. The client disables metadata caching and uses synchronous writes, but
+and the SFTP `fsync` and `statvfs` extensions are not supported. The server
+rejects some handle-based attribute updates. Directory creation uses the worker's
+default mode. The client disables metadata caching and uses synchronous writes, but
 network latency and application caching still affect collaboration.
 
-Requests that reassert a file's exact existing owner/group are accepted as no-ops
-on Unix workers, allowing macOS FSKit to finish creation. Actual ownership
-changes remain rejected.
+Unix workers accept requests that reassert a file's exact existing owner/group
+as no-ops. This lets macOS FSKit finish creation. The server still rejects actual
+ownership changes.
 
 A locally mounted project carries the selected user's permissions. Local agents
 that can access that directory share that access. Local commands are not inside
 the server's Bubblewrap sandbox or cgroup. Run agents on the Linux worker for
-isolated execution, or separately isolate local processes and give each agent
+isolated execution, or isolate local processes separately and give each agent
 its own approved identity and mount.
 
 ## Verification
@@ -309,7 +310,7 @@ its own approved identity and mount.
 | Linux in the Debian test container | Automated JuiceFS/SSHFS mounts, Git operations, two-role boundaries, revocation, cancellation, and unmount. |
 | macOS 15.7.2, macFUSE 5.5.0, SSHFS 3.7.7, FSKit | Native repeated directory listings, mkdir, file write/readback, and cross-role read/write restrictions against the configured PostgreSQL/R2 volume. |
 
-Other OS/client versions are not covered by those native checks. For automated
+Those native checks do not cover other OS/client versions. For automated
 checks, run:
 
 ```sh

@@ -1,5 +1,7 @@
 /bin/
 /anton-fs
+/anton
+/swarm-file-system
 /config/storage.env
 .env
 .env.*
@@ -9,3 +11,8 @@
 /*.test
 coverage.out
 .DS_Store
+/dashboard/node_modules/
+/dashboard/dist/
+/dashboard/.astro/
+/dashboard/test-results/
+/dashboard/playwright-report/

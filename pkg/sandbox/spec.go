@@ -25,6 +25,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -86,6 +87,7 @@ type Grant struct {
 type Policy struct {
 	Root        string
 	RunsRoot    string
+	StateRoot   string `json:",omitempty"`
 	RuntimeRoot string
 	Roles       map[string][]Grant
 	Agents      map[string][]string
@@ -110,6 +112,22 @@ func (p Policy) Prepare(agent string, command []string) (Spec, string, error) {
 	if overlaps(p.Root, p.RuntimeRoot) || overlaps(p.RunsRoot, p.RuntimeRoot) {
 		return Spec{}, "", fmt.Errorf("runtime must be separate from data and run directories")
 	}
+	if p.StateRoot != "" {
+		if !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`).MatchString(agent) {
+			return Spec{}, "", fmt.Errorf("invalid stateful agent identity")
+		}
+		if err := realDirectory(p.StateRoot); err != nil {
+			return Spec{}, "", err
+		}
+		for _, root := range []string{p.Root, p.RunsRoot, p.RuntimeRoot} {
+			if overlaps(root, p.StateRoot) {
+				return Spec{}, "", fmt.Errorf("private agent state must be separate from data, runs and runtime")
+			}
+		}
+		if err := realDirectory(filepath.Join(p.RuntimeRoot, "project/state")); err != nil {
+			return Spec{}, "", err
+		}
+	}
 	for _, role := range roles {
 		grants, exists := p.Roles[role]
 		if !exists {
@@ -126,6 +144,9 @@ func (p Policy) Prepare(agent string, command []string) (Spec, string, error) {
 			if !grantTarget(g.Target) || (g.Writable && !within("/project", g.Target)) {
 				return Spec{}, "", fmt.Errorf("invalid grant target or access: %q", g.Target)
 			}
+			if p.StateRoot != "" && overlaps(g.Target, "/project/state") {
+				return Spec{}, "", fmt.Errorf("grant overlaps private agent state target")
+			}
 			mount := Mount{Source: source, Target: g.Target, Writable: g.Writable}
 			duplicate := false
 			for _, prior := range s.Mounts {
@@ -141,6 +162,19 @@ func (p Policy) Prepare(agent string, command []string) (Spec, string, error) {
 	// Validate grants before creating persistent run state.
 	if err := s.validate(false); err != nil {
 		return Spec{}, "", err
+	}
+	if p.StateRoot != "" {
+		state := filepath.Join(p.StateRoot, agent)
+		if err := os.Mkdir(state, 0700); err != nil && !os.IsExist(err) {
+			return Spec{}, "", err
+		}
+		if err := realDirectory(state); err != nil {
+			return Spec{}, "", err
+		}
+		s.Mounts = append(s.Mounts, Mount{Source: state, Target: "/project/state", Writable: true})
+		if err := s.validate(false); err != nil {
+			return Spec{}, "", err
+		}
 	}
 	run, err := os.MkdirTemp(p.RunsRoot, "run-")
 	if err != nil {

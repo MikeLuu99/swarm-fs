@@ -5,30 +5,103 @@ description: Build the CLI and run unit, boundary, and disposable integration te
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
 
-Run commands from the repository root. Building requires **Go 1.26 or newer**.
+You need **Go 1.26 or newer** to build the CLI. Run all commands from the repository root.
 
 ```sh
 make build
 make test
 make vet
-bin/anton-fs help
+make lint
+bin/swarm-file-system help
 ```
 
-The executable is `bin/anton-fs`. Unit tests run on macOS and Linux. Running sandboxed tasks requires Linux with Bubblewrap, namespaces, and delegated cgroup v2 controllers.
+The primary executable is `bin/swarm-file-system`. `bin/anton` and `bin/anton-fs` remain compatible aliases. Existing configuration and worker paths retain their legacy names. Unit tests run on macOS and Linux. To run sandboxed tasks, you need Linux with Bubblewrap, namespaces, and delegated cgroup v2 controllers.
 
 ## Make targets
 
 | Target | Action |
 | --- | --- |
-| `make build` | Build `bin/anton-fs`. |
+| `make build` | Build `bin/swarm-file-system` and its compatibility aliases. |
 | `make test` | Run `go test -race ./...`. |
 | `make vet` | Run `go vet ./...`. |
 | `make fmt` | Run `go fmt ./...`. |
+| `make lint` | Validate configuration and run the pinned golangci-lint checks. |
+| `make lint-fmt` | Apply gofmt and goimports formatting. |
 | `make worker-build` | Build the Linux worker image with a pinned JuiceFS binary. |
 | `make worker-check` | Validate the root `.env` inside the Linux worker image. |
 | `make test-linux` | Build the worker and run the disposable Linux/FUSE boundary tests. |
 | `make local-up` / `make local-down` | Start or stop the local Docker / OrbStack worker. |
 | `make test-deploy` | Validate the Fly preparation script and entrypoint. |
+| `make dashboard` | Build the CLI and Astro UI, then start the local admin dashboard. |
+| `make dashboard-build` | Install locked dashboard dependencies and build static assets. |
+| `make dashboard-check` | Run Astro/TypeScript checks for the dashboard. |
+
+The dashboard is a separate application from this public documentation site.
+See [dashboard setup](/swarm-file-system/admin/dashboard/) for sign-in,
+permission changes, and the one-time upgrade for older local workers.
+
+```sh
+npm --prefix dashboard run test:e2e
+```
+
+This command runs browser tests against a disposable policy-only server on port
+8788. The tests do not use Docker, Neon, R2, or live policy data. The tests use
+Chrome by default.
+
+## Lint locally
+
+Install the pinned binary release using the [official installer](https://golangci-lint.run/docs/welcome/install/local/):
+
+```sh
+curl -fsSL https://golangci-lint.run/install.sh -o /tmp/swarm-golangci-install.sh
+sh /tmp/swarm-golangci-install.sh -b ./bin "$(cat .golangci-lint-version)"
+make lint
+```
+
+`make lint` uses `bin/golangci-lint` when present, otherwise the executable on
+`PATH`. Override it with `GOLANGCI_LINT=/absolute/path/golangci-lint` if needed.
+The version is shared with CI through `.golangci-lint-version`; `.golangci.yml`
+configures the standard linters, HTTP/SQL resource checks, gofmt, and goimports.
+Use `make lint-fmt` to fix import and formatting issues, then rerun `make lint`.
+
+## GitHub Actions and releases
+
+[The CI workflow](https://github.com/MikeLuu99/swarm-file-system/blob/main/.github/workflows/ci.yml)
+runs on pull requests, pushes to `main`, version tags, and manual dispatch. It checks:
+
+- Lint, race tests, vet, builds, and deployment-script checks on Linux and macOS.
+- Actual Bubblewrap, cgroup v2, JuiceFS/FUSE, and SSHFS boundaries in a disposable
+  privileged Linux container. No storage credentials are supplied.
+- Dashboard Astro/TypeScript checks and Playwright Chromium browser tests.
+- The public documentation build.
+
+Jobs have explicit timeouts. New branch runs supersede older runs for the same
+ref. Actions are pinned to commit hashes. Ordinary jobs have read-only repository
+permissions. Successful dashboard and documentation builds are available as
+workflow artifacts for seven days; failure uploads contain only screenshots.
+
+Pushing a version tag such as `v0.1.0` runs the same checks. After they all pass,
+the release job cross-compiles Linux and macOS clients for amd64 and arm64 and
+creates a **draft GitHub Release**. Archives include the CLI, built dashboard,
+license, and a SHA-256 checksum manifest. Review the draft before publishing.
+Only this tag-triggered job receives repository write permission; no custom
+GitHub, Neon, R2, or deployment token is required.
+
+To validate packaging locally after building dashboard assets:
+
+```sh
+make dashboard-build
+bash scripts/package-release.sh v0.1.0
+```
+
+Packages are written to `bin/releases/v0.1.0/`. Existing output directories are
+refused to avoid replacing a release's assets. Extract the appropriate archive,
+change into its directory, and run `./swarm-file-system help`. Native clients
+still require SSHFS/FUSE for mounts. These prototype binaries are unsigned.
+
+The gateway continues to run locally under Docker/OrbStack. Website publishing
+keeps the existing `gh-pages` deployment script described in
+[the website README](https://github.com/MikeLuu99/swarm-file-system/blob/main/website/README.md).
 
 ## Disposable Linux integration test
 
@@ -38,17 +111,17 @@ The executable is `bin/anton-fs`. Unit tests run on macOS and Linux. Running san
 make test-linux
 ```
 
-On macOS this runs in a Linux Docker VM. It exercises filesystem operations, two-user permissions, actual SSHFS mounts, Git commits, revocation, cancellation, and cgroup cleanup. It needs a privileged container on a disposable Docker VM or a dedicated worker.
+On macOS, the test runs in a Linux Docker VM. It covers filesystem operations, two-user permissions, SSHFS mounts, Git commits, revocation, cancellation, and cgroup cleanup. It needs a privileged container on a disposable Docker VM or a dedicated worker.
 
 <Aside type="note" title="No cloud writes">
 	The test loads no `.env` and makes no writes to Neon or R2. It uses SQLite
-	metadata and local file objects inside the disposable container. No macOS FUSE
-	installation is needed.
+	metadata and local file objects inside the disposable container. You do not
+	need to install macOS FUSE.
 </Aside>
 
 ## Opt-in kernel boundary tests
 
-Linux integration tests are opt-in. When enabled, unavailable isolation is a test failure. On a dedicated Linux worker with a delegated parent:
+Linux integration tests are opt-in. When you enable them, missing isolation causes a test failure. On a dedicated Linux worker with a delegated parent:
 
 ```sh
 SANDBOX_INTEGRATION=1 \
@@ -68,7 +141,7 @@ go test -v ./pkg/sandbox
 		  -e SANDBOX_INTEGRATION=1 -e SANDBOX_CGROUP_PARENT=/sys/fs/cgroup \
 		  anton-fs-test
 		```
-		Use `GOARCH=amd64` for an x86 Docker VM. The privileged test container can modify the VM's cgroups; use a disposable VM, not a shared production worker.
+		Use `GOARCH=amd64` for an x86 Docker VM. The privileged test container can modify the VM's cgroups. Use a disposable VM, not a shared production worker.
 	</TabItem>
 	<TabItem label="Local checks">
 		```sh
@@ -77,13 +150,13 @@ go test -v ./pkg/sandbox
 		python3 scripts/test-prepare-fly.py
 		bash -n deploy/fly/entrypoint.sh
 		```
-		These need no cloud credentials.
+		These checks need no cloud credentials.
 	</TabItem>
 </Tabs>
 
 <Aside type="caution">
 	Policy and validation tests run without Linux services. The kernel boundary tests
-	launch two agents concurrently and cover read/write grants, hidden directories,
-	symlinks, subprocesses, host network denial, mount and user namespace attempts,
-	cgroup limits, cancellation, execution failures, and cleanup.
+	launch two agents at the same time. They cover read/write grants, hidden
+	directories, symlinks, subprocesses, host network denial, mount and user
+	namespace attempts, cgroup limits, cancellation, execution failures, and cleanup.
 </Aside>

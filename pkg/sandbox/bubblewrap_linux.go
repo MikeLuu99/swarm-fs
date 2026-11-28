@@ -49,7 +49,7 @@ func (r BubblewrapRunner) RunWithInput(ctx context.Context, s Spec, stdin io.Rea
 		}
 	}
 	if !filepath.IsAbs(r.Executable) {
-		return fmt.Errorf("Bubblewrap executable must be an absolute trusted path")
+		return fmt.Errorf("bubblewrap executable must be an absolute trusted path")
 	}
 	cg, err := newCgroup(r.CgroupParent, s.Limits)
 	if err != nil {

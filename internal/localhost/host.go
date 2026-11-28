@@ -1,0 +1,642 @@
+/*
+ * JuiceFS, Copyright 2026 Juicedata, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Package localhost provisions a private Docker Compose deployment of the
+// existing PostgreSQL/R2 gateway. It never initializes filesystem storage.
+package localhost
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"net"
+	"net/url"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"strings"
+
+	"anton-fs/internal/board"
+	"anton-fs/internal/gateway"
+	"anton-fs/pkg/sandbox"
+
+	"golang.org/x/crypto/ssh"
+)
+
+// Options are selected by the trusted local administrator, never a mount client.
+type Options struct {
+	Dir, Env, Gateway, HostKey string
+	Source, Image              string
+	Port                       int
+	boardNamespace             string
+}
+
+type Config struct {
+	Port           int
+	BoardNamespace string
+}
+
+func DefaultDir() (string, error) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "anton-fs", "local"), nil
+}
+
+// Init creates a new private deployment directory. Existing files, SSH keys,
+// directory grants, and cloud storage are never replaced.
+func Init(ctx context.Context, o Options) error {
+	if o.Port < 1 || o.Port > 65535 || o.Env == "" || o.Gateway == "" {
+		return fmt.Errorf("host init requires --env, --gateway, and a port in 1..65535")
+	}
+	if o.Source != "" && o.Image != "" {
+		return fmt.Errorf("choose --source for a local build or --image for an existing worker image")
+	}
+	if o.Image == "" {
+		var err error
+		o.Source, err = findSource(o.Source)
+		if err != nil {
+			return err
+		}
+		o.Image = "anton-fs-local"
+	}
+	if strings.HasPrefix(o.Image, "-") || strings.ContainsAny(o.Image, " \t\n\r\x00") {
+		return fmt.Errorf("invalid worker image name")
+	}
+	dir, err := filepath.Abs(o.Dir)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		return fmt.Errorf("state directory must be new; refusing to replace an existing deployment")
+	}
+	settings, err := loadEnvironment(ctx, o.Env)
+	if err != nil {
+		return err
+	}
+	storage, sourceMount, err := storageConfig(settings)
+	if err != nil {
+		return err
+	}
+	cfg, err := gateway.ReadConfig(o.Gateway)
+	if err != nil {
+		return fmt.Errorf("invalid gateway configuration: %w", err)
+	}
+	if err := normalizeGateway(cfg, sourceMount); err != nil {
+		return err
+	}
+	if cfg.Board != nil {
+		return fmt.Errorf("existing board storage is not imported automatically; use its existing state directory to preserve history")
+	}
+	namespace := make([]byte, 16)
+	if _, err := rand.Read(namespace); err != nil {
+		return err
+	}
+	o.boardNamespace = fmt.Sprintf("%x", namespace)
+	cfg.Board = &board.Config{Directory: "/var/lib/swarm-boards", Namespace: o.boardNamespace}
+	key, err := hostKey(o.HostKey)
+	if err != nil {
+		return err
+	}
+	signer, err := ssh.ParsePrivateKey(key)
+	if err != nil {
+		return fmt.Errorf("host key must be a valid, unencrypted SSH private key")
+	}
+	gatewayJSON, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	composeJSON, err := composeConfig(dir, o)
+	if err != nil {
+		return err
+	}
+	localJSON, err := json.Marshal(Config{Port: o.Port, BoardNamespace: o.boardNamespace})
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(dir), 0700); err != nil {
+		return err
+	}
+	if err := os.Mkdir(dir, 0700); err != nil {
+		return fmt.Errorf("create new private state directory: %w", err)
+	}
+	for name, data := range map[string][]byte{
+		"storage.secret":  []byte(storage),
+		"gateway.secret":  append(gatewayJSON, '\n'),
+		"host_key.secret": key,
+		"host_key.pub":    ssh.MarshalAuthorizedKey(signer.PublicKey()),
+		"compose.json":    composeJSON,
+		"host.json":       append(localJSON, '\n'),
+	} {
+		f, err := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			return fmt.Errorf("write private deployment file: %w", err)
+		}
+		_, writeErr := f.Write(data)
+		closeErr := f.Close()
+		if writeErr != nil {
+			return writeErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+	}
+	return nil
+}
+
+func Load(dir string) (Config, error) {
+	var cfg Config
+	data, err := os.ReadFile(filepath.Join(dir, "host.json"))
+	if err != nil {
+		return cfg, fmt.Errorf("local host is not configured; run swarm-file-system host init first")
+	}
+	if json.Unmarshal(data, &cfg) != nil || cfg.Port < 1 || cfg.Port > 65535 {
+		return cfg, fmt.Errorf("invalid local host configuration")
+	}
+	return cfg, nil
+}
+
+// Run delegates lifecycle management to Compose, without shell interpolation,
+// dotenv discovery, cloud credentials in arguments, or volume deletion.
+func Run(ctx context.Context, dir, action string, build, follow bool, stdout, stderr io.Writer) error {
+	if _, err := Load(dir); err != nil {
+		return err
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	args := composeArgs(dir)
+	switch action {
+	case "up":
+		for _, name := range []string{"storage.secret", "gateway.secret", "host_key.secret"} {
+			info, err := os.Lstat(filepath.Join(dir, name))
+			if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+				return fmt.Errorf("%s must be a private regular file (chmod 600)", name)
+			}
+		}
+		if err := enablePolicyMount(dir); err != nil {
+			return err
+		}
+		if err := enableBoardStorage(dir); err != nil {
+			return err
+		}
+		args = append(args, "up", "--detach", "--wait", "--wait-timeout", "180")
+		if build {
+			args = append(args, "--build")
+		}
+	case "down":
+		args = append(args, "down", "--timeout", "30")
+	case "status":
+		args = append(args, "ps", "--all")
+	case "logs":
+		args = append(args, "logs", "--tail", "50")
+		if follow {
+			args = append(args, "--follow")
+		}
+		args = append(args, "gateway")
+	default:
+		return fmt.Errorf("unknown host action %q", action)
+	}
+	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("docker compose %s failed; check Docker/OrbStack and swarm-file-system host logs: %w", action, err)
+	}
+	return nil
+}
+
+func composeArgs(dir string) []string {
+	return []string{"compose", "--env-file", "/dev/null", "--project-name", "anton-fs-local", "--project-directory", dir, "--file", filepath.Join(dir, "compose.json")}
+}
+
+func writePrivateJSON(file string, value any) error {
+	data, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(file), ".swarm-config-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(f.Name()) }()
+	if _, err := f.Write(append(data, '\n')); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), file)
+}
+
+// Board data gets its own durable Linux volume, never the JuiceFS mount or a
+// macOS bind mount shared between SQLite writers on different kernels.
+func enableBoardStorage(dir string) error {
+	host, err := Load(dir)
+	if err != nil {
+		return err
+	}
+	cfg, err := gateway.ReadConfig(filepath.Join(dir, "gateway.secret"))
+	if err != nil {
+		return err
+	}
+	if host.BoardNamespace == "" {
+		if cfg.Board != nil {
+			host.BoardNamespace = cfg.Board.Namespace
+		} else {
+			id := make([]byte, 16)
+			if _, err := rand.Read(id); err != nil {
+				return err
+			}
+			host.BoardNamespace = fmt.Sprintf("%x", id)
+		}
+		if err := writePrivateJSON(filepath.Join(dir, "host.json"), host); err != nil {
+			return err
+		}
+	}
+	expected := board.Config{Directory: "/var/lib/swarm-boards", Namespace: host.BoardNamespace}
+	if err := expected.Validate(); err != nil {
+		return err
+	}
+	if cfg.Board != nil && *cfg.Board != expected {
+		return fmt.Errorf("board storage differs from this deployment; refusing to move or replace existing history")
+	}
+	if cfg.Board == nil {
+		cfg.Board = &expected
+		if err := writePrivateJSON(filepath.Join(dir, "gateway.secret"), cfg); err != nil {
+			return err
+		}
+	}
+	file := filepath.Join(dir, "compose.json")
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return err
+	}
+	services, ok := doc["services"].(map[string]any)
+	if !ok {
+		return fmt.Errorf("missing local services")
+	}
+	service, ok := services["gateway"].(map[string]any)
+	if !ok {
+		return fmt.Errorf("missing local gateway service")
+	}
+	volumes, _ := service["volumes"].([]any)
+	found := false
+	for _, v := range volumes {
+		m, ok := v.(map[string]any)
+		if ok && m["target"] == expected.Directory {
+			if m["source"] != "board_data" {
+				return fmt.Errorf("custom board volume cannot be replaced automatically")
+			}
+			found = true
+		}
+	}
+	definitions, _ := doc["volumes"].(map[string]any)
+	if definitions == nil {
+		definitions = map[string]any{}
+	}
+	volumeName := "swarm-board-" + host.BoardNamespace
+	if definition, ok := definitions["board_data"].(map[string]any); ok && definition["name"] != volumeName {
+		return fmt.Errorf("board volume namespace mismatch; no data changes performed")
+	}
+	if found && definitions["board_data"] != nil {
+		return nil
+	}
+	if !found {
+		service["volumes"] = append(volumes, map[string]any{"type": "volume", "source": "board_data", "target": expected.Directory})
+	}
+	definitions["board_data"] = map[string]any{"name": volumeName}
+	doc["volumes"] = definitions
+	return writePrivateJSON(file, doc)
+}
+
+// enablePolicyMount upgrades generated local deployments only when the
+// operator starts the worker. Policy changes must survive container restarts.
+func enablePolicyMount(dir string) error {
+	file := filepath.Join(dir, "compose.json")
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return fmt.Errorf("invalid local Compose configuration")
+	}
+	services, _ := doc["services"].(map[string]any)
+	service, _ := services["gateway"].(map[string]any)
+	if service == nil {
+		return fmt.Errorf("local Compose gateway service is missing")
+	}
+	volumes, _ := service["volumes"].([]any)
+	found := false
+	for _, value := range volumes {
+		mount, ok := value.(map[string]any)
+		if ok && mount["target"] == "/run/anton-fs-policy" {
+			if mount["source"] != strings.ReplaceAll(dir, "$", "$$") || mount["read_only"] != true {
+				return fmt.Errorf("local policy directory must be mounted read-only from this state directory")
+			}
+			found = true
+		}
+	}
+	env, ok := service["environment"].(map[string]any)
+	if service["environment"] != nil && !ok {
+		return fmt.Errorf("local Compose environment must use object syntax")
+	}
+	if found && env["ANTONFS_GATEWAY_CONFIG"] == "/run/anton-fs-policy/gateway.secret" {
+		return nil
+	}
+	if !found {
+		service["volumes"] = append(volumes, map[string]any{"type": "bind", "source": strings.ReplaceAll(dir, "$", "$$"), "target": "/run/anton-fs-policy", "read_only": true, "bind": map[string]any{"create_host_path": false}})
+	}
+	if env == nil {
+		env = map[string]any{}
+	}
+	env["ANTONFS_GATEWAY_CONFIG"] = "/run/anton-fs-policy/gateway.secret"
+	service["environment"] = env
+	data, err = json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".compose-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(f.Name()) }()
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), file)
+}
+
+// PublishPolicy delivers to a worker with the persistent policy directory.
+// Policy contents travel on stdin, never in process arguments or output.
+func PublishPolicy(ctx context.Context, dir string, data []byte) (bool, error) {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return false, err
+	}
+	base := composeArgs(dir)
+	check := exec.CommandContext(ctx, "docker", append(base, "ps", "--status", "running", "--quiet", "gateway")...)
+	output, err := check.Output()
+	if err != nil {
+		return false, fmt.Errorf("cannot inspect local worker")
+	}
+	if len(strings.TrimSpace(string(output))) == 0 {
+		return false, nil
+	}
+	script := `set -euo pipefail
+umask 077
+[[ -r /run/anton-fs-policy/gateway.secret ]] || exit 1
+policy=$(mktemp /run/anton-fs/gateway.XXXXXX)
+trap 'rm -f "$policy"' EXIT
+cat > "$policy"
+cmp -s "$policy" /run/anton-fs-policy/gateway.secret || exit 1
+targets=$(jq -r '[(.Projects[].Roles[][] | .Target), (.Projects[] | select(.StateRoot != null and .StateRoot != "") | "/project/state")] | unique | .[]' "$policy")
+while IFS= read -r target; do
+    [[ -z $target ]] && continue
+    case "$target" in /project|/project/*|/memory|/memory/*|/inputs|/inputs/*) ;;
+        *) exit 1 ;; esac
+    case "$target/" in *'/../'*|*'/./'*|*'//'*) exit 1 ;; esac
+    mkdir -p -- "/srv/agent-runtime$target"
+done <<< "$targets"
+mv -f "$policy" /run/anton-fs/gateway.json`
+	cmd := exec.CommandContext(ctx, "docker", append(base, "exec", "-T", "gateway", "bash", "-ec", script)...)
+	cmd.Stdin = strings.NewReader(string(data))
+	if err := cmd.Run(); err != nil {
+		return false, fmt.Errorf("cannot confirm persistent policy delivery; run swarm-file-system host up to upgrade the local worker")
+	}
+	return true, nil
+}
+
+func Doctor(ctx context.Context, out io.Writer) error {
+	for _, args := range [][]string{{"info", "--format", "{{.OSType}}"}, {"compose", "version", "--short"}} {
+		cmd := exec.CommandContext(ctx, "docker", args...)
+		output, err := cmd.Output()
+		if err != nil {
+			return fmt.Errorf("docker with Compose v2+ and a running Linux engine is required; start Docker/OrbStack")
+		}
+		if args[0] == "info" && strings.TrimSpace(string(output)) != "linux" {
+			return fmt.Errorf("local hosting requires a Linux Docker engine")
+		}
+	}
+	if _, err := fmt.Fprintln(out, "OK: Linux Docker engine and Docker Compose."); err != nil {
+		return err
+	}
+	_, err := fmt.Fprintln(out, "Worker startup checks FUSE, Bubblewrap, cgroup v2, and clone3 before serving.")
+	return err
+}
+
+func findSource(source string) (string, error) {
+	if source == "" {
+		source, _ = os.Getwd()
+	}
+	source, err := filepath.Abs(source)
+	if err != nil {
+		return "", err
+	}
+	for _, file := range []string{"go.mod", "deploy/Dockerfile.worker"} {
+		if info, err := os.Stat(filepath.Join(source, file)); err != nil || !info.Mode().IsRegular() {
+			return "", fmt.Errorf("run host init from the anton-fs checkout, pass --source PATH, or supply --image IMAGE")
+		}
+	}
+	return source, nil
+}
+
+var storageKeys = []string{"META_URL", "META_PASSWORD", "R2_ENDPOINT", "R2_BUCKET", "ACCESS_KEY", "SECRET_KEY", "JUICEFS_VOLUME", "JUICEFS_MOUNTPOINT"}
+
+func loadEnvironment(ctx context.Context, file string) (map[string]string, error) {
+	file, err := filepath.Abs(file)
+	if err != nil {
+		return nil, err
+	}
+	// The storage file is trusted shell configuration, matching storage.sh.
+	// Capture both streams: a broken source command must never print credentials.
+	cmd := exec.CommandContext(ctx, "bash", "-c", `set -ae; source "$1" >/dev/null; env -0`, "anton-host-init", file)
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		setting := false
+		for _, key := range storageKeys {
+			setting = setting || name == key
+		}
+		if !setting {
+			cmd.Env = append(cmd.Env, entry)
+		}
+	}
+	output, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("could not load trusted storage file; check its path and shell syntax (output hidden)")
+	}
+	settings := make(map[string]string)
+	for _, entry := range strings.Split(string(output), "\x00") {
+		if name, value, ok := strings.Cut(entry, "="); ok {
+			settings[name] = value
+		}
+	}
+	return settings, nil
+}
+
+func storageConfig(settings map[string]string) (string, string, error) {
+	for _, key := range storageKeys {
+		if settings[key] == "" {
+			return "", "", fmt.Errorf("missing storage setting: %s", key)
+		}
+	}
+	u, err := url.Parse(settings["META_URL"])
+	if err != nil || u.Scheme != "postgres" || u.Hostname() == "" || u.User == nil || u.User.Username() == "" {
+		return "", "", fmt.Errorf("META_URL must be a password-free postgres://USER@HOST/DATABASE URL")
+	}
+	if _, password := u.User.Password(); password {
+		return "", "", fmt.Errorf("keep the PostgreSQL password in META_PASSWORD, outside META_URL")
+	}
+	endpoint := settings["R2_ENDPOINT"]
+	u, err = url.Parse(endpoint)
+	if err != nil || u.Scheme != "https" || !strings.HasSuffix(u.Hostname(), ".r2.cloudflarestorage.com") || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil || u.Port() != "" {
+		return "", "", fmt.Errorf("R2_ENDPOINT must be an HTTPS R2 account endpoint without a trailing slash")
+	}
+	mount := settings["JUICEFS_MOUNTPOINT"]
+	if !path.IsAbs(mount) || path.Clean(mount) != mount || mount == "/" {
+		return "", "", fmt.Errorf("JUICEFS_MOUNTPOINT must be a clean absolute non-root path")
+	}
+	var storage strings.Builder
+	for _, key := range storageKeys {
+		if key != "JUICEFS_MOUNTPOINT" {
+			fmt.Fprintf(&storage, "%s='%s'\n", key, strings.ReplaceAll(settings[key], "'", "'\"'\"'"))
+		}
+	}
+	storage.WriteString("JUICEFS_BIN=/usr/local/bin/juicefs\nJUICEFS_MOUNTPOINT=/srv/juicefs\nJUICEFS_CACHE_DIR=/var/cache/anton-fs\n")
+	return storage.String(), mount, nil
+}
+
+func normalizeGateway(cfg *gateway.Config, sourceMount string) error {
+	if len(cfg.Users) == 0 || len(cfg.Projects) == 0 {
+		return fmt.Errorf("gateway needs approved users and projects")
+	}
+	for name, project := range cfg.Projects {
+		for _, field := range []*string{&project.Root, &project.RunsRoot, &project.StateRoot} {
+			if field == &project.StateRoot && *field == "" {
+				continue
+			}
+			if path.Clean(*field) != *field || !strings.HasPrefix(*field, sourceMount+"/") {
+				return fmt.Errorf("project %s: Root, RunsRoot and optional StateRoot must be clean subdirectories of JUICEFS_MOUNTPOINT", name)
+			}
+			*field = "/srv/juicefs/" + strings.TrimPrefix(*field, sourceMount+"/")
+		}
+		project.RuntimeRoot = "/srv/agent-runtime"
+		cfg.Projects[name] = project
+	}
+	cfg.Listen = "0.0.0.0:2222"
+	cfg.HostKeyFile = "/run/anton-fs/host_key"
+	cfg.WorkerExecutable = "/usr/local/bin/anton-fs"
+	cfg.Runner = sandbox.BubblewrapRunner{Executable: "/usr/bin/bwrap", CgroupParent: "/sys/fs/cgroup/anton-fs-tasks"}
+	return nil
+}
+
+func hostKey(file string) ([]byte, error) {
+	if file != "" {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return nil, fmt.Errorf("read existing SSH host key: %w", err)
+		}
+		return data, nil
+	}
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	block, err := ssh.MarshalPrivateKey(key, "anton local gateway")
+	if err != nil {
+		return nil, err
+	}
+	return pem.EncodeToMemory(block), nil
+}
+
+func composeConfig(dir string, o Options) ([]byte, error) {
+	service := map[string]any{
+		"image": o.Image, "privileged": true, "cgroup": "host", "restart": "unless-stopped", "stop_grace_period": "30s",
+		"ports": []map[string]any{{"host_ip": "127.0.0.1", "published": fmt.Sprint(o.Port), "target": 2222, "protocol": "tcp"}},
+		"volumes": []map[string]any{
+			{"type": "bind", "source": "/sys/fs/cgroup", "target": "/sys/fs/cgroup", "bind": map[string]any{"create_host_path": false}},
+			// Bind the directory so atomic policy replacements remain visible.
+			{"type": "bind", "source": dir, "target": "/run/anton-fs-policy", "read_only": true, "bind": map[string]any{"create_host_path": false}},
+		},
+		"environment": map[string]string{"ANTONFS_GATEWAY_CONFIG": "/run/anton-fs-policy/gateway.secret"},
+		"secrets":     []string{"storage_config", "gateway_config", "ssh_host_key"},
+		"entrypoint":  []string{"bash", "-ec", "install -m 600 /run/secrets/storage_config /run/anton-fs/storage.env\ninstall -m 600 /run/secrets/gateway_config /run/anton-fs/gateway.json\ninstall -m 600 /run/secrets/ssh_host_key /run/anton-fs/host_key\nexec bash /opt/anton-fs/entrypoint.sh serve"},
+		"command":     []string{},
+		"healthcheck": map[string]any{"test": []string{"CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/2222"}, "interval": "15s", "timeout": "5s", "retries": 3, "start_period": "150s"},
+	}
+	service["volumes"] = append(service["volumes"].([]map[string]any), map[string]any{"type": "volume", "source": "board_data", "target": "/var/lib/swarm-boards"})
+	if o.Source != "" {
+		service["build"] = map[string]any{"context": o.Source, "dockerfile": "deploy/Dockerfile.worker", "target": "hosted"}
+	}
+	secrets := map[string]any{}
+	for name, file := range map[string]string{"storage_config": "storage.secret", "gateway_config": "gateway.secret", "ssh_host_key": "host_key.secret"} {
+		secrets[name] = map[string]string{"file": filepath.Join(dir, file)}
+	}
+	data, err := json.MarshalIndent(map[string]any{"name": "anton-fs-local", "services": map[string]any{"gateway": service}, "secrets": secrets, "volumes": map[string]any{"board_data": map[string]any{"name": "swarm-board-" + o.boardNamespace}}}, "", "  ")
+	// Compose interpolates dollars even in JSON. Paths and image names are
+	// administrator-supplied literals, not references to environment variables.
+	return []byte(strings.ReplaceAll(string(data), "$", "$$")), err
+}
+
+func Address(dir string) (string, error) {
+	cfg, err := Load(dir)
+	if err != nil {
+		return "", err
+	}
+	return net.JoinHostPort("127.0.0.1", fmt.Sprint(cfg.Port)), nil
+}
+
+func Board(ctx context.Context, dir string, input board.AdminRequest) (board.Response, error) {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return board.Response{}, err
+	}
+	data, err := json.Marshal(input)
+	if err != nil {
+		return board.Response{}, err
+	}
+	args := append(composeArgs(dir), "exec", "-T", "gateway", "/usr/local/bin/anton-fs", "board-worker", "--config", "/run/anton-fs-policy/gateway.secret")
+	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd.Stdin = strings.NewReader(string(data))
+	output, err := cmd.Output()
+	if err != nil {
+		return board.Response{}, fmt.Errorf("message board unavailable; start or upgrade the local worker with swarm-file-system host up")
+	}
+	var response board.Response
+	if err := json.Unmarshal(output, &response); err != nil {
+		return response, fmt.Errorf("invalid board response")
+	}
+	if response.Error != "" {
+		return response, fmt.Errorf("%s", response.Error)
+	}
+	return response, nil
+}

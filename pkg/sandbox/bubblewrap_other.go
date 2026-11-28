@@ -25,9 +25,9 @@ import (
 )
 
 func (BubblewrapRunner) Run(context.Context, Spec, io.Writer, io.Writer) error {
-	return fmt.Errorf("Bubblewrap requires Linux with delegated cgroup v2")
+	return fmt.Errorf("bubblewrap requires Linux with delegated cgroup v2")
 }
 
 func (BubblewrapRunner) RunWithInput(context.Context, Spec, io.Reader, io.Writer, io.Writer) error {
-	return fmt.Errorf("Bubblewrap requires Linux with delegated cgroup v2")
+	return fmt.Errorf("bubblewrap requires Linux with delegated cgroup v2")
 }

@@ -35,6 +35,7 @@ import (
 	"anton-fs/internal/gateway"
 	"anton-fs/internal/mountclient"
 	"anton-fs/pkg/sandbox"
+
 	"golang.org/x/crypto/ssh"
 )
 
@@ -127,7 +128,7 @@ func (f *gatewayFixture) start(t *testing.T) {
 	}()
 	t.Cleanup(func() {
 		cancel()
-		listener.Close()
+		_ = listener.Close()
 		select {
 		case err := <-done:
 			if err != nil {
@@ -158,19 +159,19 @@ func TestGatewayAuthenticationAndDiscovery(t *testing.T) {
 	if err != nil || strings.TrimSpace(string(output)) != `["acme"]` {
 		t.Fatalf("projects: %q %v", output, err)
 	}
-	client.Close()
+	_ = client.Close()
 	for _, login := range []string{"unknown", "alice+unknown", "alice+../acme", "alice+acme+admin"} {
 		if c, err := f.dial(login, f.alice); err == nil {
-			c.Close()
+			_ = c.Close()
 			t.Fatalf("unauthorized login accepted: %s", login)
 		}
 	}
 	if c, err := f.dial("alice", f.bob); err == nil {
-		c.Close()
+		_ = c.Close()
 		t.Fatal("another user's key accepted")
 	}
 	if c, err := ssh.Dial("tcp", f.address, &ssh.ClientConfig{User: "alice", Auth: []ssh.AuthMethod{ssh.PublicKeys(f.alice)}, HostKeyCallback: ssh.FixedHostKey(f.bob.PublicKey()), Timeout: 3 * time.Second}); err == nil {
-		c.Close()
+		_ = c.Close()
 		t.Fatal("wrong host key accepted")
 	}
 	for _, command := range []string{"/bin/sh", "projects; id"} {
@@ -185,23 +186,23 @@ func TestGatewayAuthenticationAndDiscovery(t *testing.T) {
 		if err := s.Run(command); err == nil {
 			t.Fatalf("remote command accepted: %s", command)
 		}
-		s.Close()
-		c.Close()
+		_ = s.Close()
+		_ = c.Close()
 	}
 	c, err := f.dial("alice", f.alice)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	if conn, err := c.Dial("tcp", "127.0.0.1:22"); err == nil {
-		conn.Close()
+		_ = conn.Close()
 		t.Fatal("port forwarding accepted")
 	}
 	s, err := c.NewSession()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func() { _ = s.Close() }()
 	if err := s.RequestSubsystem("sftp"); err == nil {
 		t.Fatal("SFTP without project accepted")
 	}
@@ -220,7 +221,7 @@ func TestGatewayRevocationAndExpiry(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer c.Close()
+			defer func() { _ = c.Close() }()
 			done := make(chan error, 1)
 			go func() { done <- c.Wait() }()
 			// Ensure the post-auth policy snapshot has been established.
@@ -247,7 +248,8 @@ func TestGatewayRevocationAndExpiry(t *testing.T) {
 				f.save(t)
 			}
 			select {
-			case <-done:
+			case err := <-done:
+				t.Logf("connection ended after revocation: %v", err)
 			case <-time.After(4 * time.Second):
 				t.Fatal("session survived revocation or expiry")
 			}

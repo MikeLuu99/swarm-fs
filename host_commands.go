@@ -1,0 +1,147 @@
+/*
+ * JuiceFS, Copyright 2026 Juicedata, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"time"
+
+	"anton-fs/internal/localhost"
+	"anton-fs/internal/mountclient"
+)
+
+func hostCommand(ctx context.Context, args []string) error {
+	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
+		_, _ = fmt.Fprintln(os.Stdout, `Host swarm-file-system locally with Docker / OrbStack:
+  swarm-file-system host init --env .env --gateway gateway.json [--host-key KEY] [--source CHECKOUT | --image IMAGE]
+  swarm-file-system host up [--build=false]
+  swarm-file-system host status
+  swarm-file-system host logs [--follow]
+  swarm-file-system host down
+
+Every host command accepts --state-dir DIR. The default is the private
+anton-fs/local directory under your OS configuration directory.
+Initialization copies trusted configuration and preserves users and role grants.
+An omitted --host-key generates a new gateway identity for a new deployment.
+Startup mounts the existing PostgreSQL/R2 volume; it never formats storage.
+Only localhost is exposed. One worker is supported per Docker host.
+Run 'swarm-file-system doctor' to check Docker or 'swarm-file-system doctor --mount' for client tools.`)
+		return nil
+	}
+	action := args[0]
+	if action != "init" && action != "up" && action != "down" && action != "status" && action != "logs" {
+		return fmt.Errorf("unknown host command %q; run swarm-file-system host help", action)
+	}
+	defaultDir, err := localhost.DefaultDir()
+	if err != nil {
+		return err
+	}
+	f := flag.NewFlagSet("host "+action, flag.ContinueOnError)
+	dir := f.String("state-dir", defaultDir, "private local deployment directory")
+	var env, gatewayFile, hostKey, source, image *string
+	var port *int
+	build, follow := false, false
+	if action == "init" {
+		env = f.String("env", ".env", "existing trusted PostgreSQL/R2 shell configuration")
+		gatewayFile = f.String("gateway", "", "existing administrator-owned gateway JSON")
+		hostKey = f.String("host-key", "", "existing unencrypted gateway host private key; omit to generate a new key")
+		source = f.String("source", "", "anton-fs checkout to build; defaults to current directory")
+		image = f.String("image", "", "existing hosted worker image, instead of building source")
+		port = f.Int("port", 2223, "localhost gateway port")
+	}
+	if action == "up" {
+		f.BoolVar(&build, "build", true, "build the worker if this deployment has a source checkout")
+	}
+	if action == "logs" {
+		f.BoolVar(&follow, "follow", false, "stream gateway lifecycle logs")
+	}
+	if err := f.Parse(args[1:]); err != nil {
+		return err
+	}
+	if f.NArg() != 0 {
+		return fmt.Errorf("unexpected arguments; run swarm-file-system host %s --help", action)
+	}
+	if action == "init" {
+		if err := localhost.Init(ctx, localhost.Options{Dir: *dir, Env: *env, Gateway: *gatewayFile, HostKey: *hostKey, Source: *source, Image: *image, Port: *port}); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintln(os.Stdout, "Prepared private local deployment:", *dir)
+		_, _ = fmt.Fprintln(os.Stdout, "No cloud connection or filesystem changes performed. Run swarm-file-system host up with the same --state-dir.")
+		return nil
+	}
+	if err := localhost.Run(ctx, *dir, action, build, follow, os.Stdout, os.Stderr); err != nil {
+		return err
+	}
+	if action == "up" {
+		address, err := localhost.Address(*dir)
+		if err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintln(os.Stdout, "Gateway is listening at", address)
+		_, _ = fmt.Fprintln(os.Stdout, "Sign in: swarm-file-system login --local --user NAME --identity KEY (use the same --state-dir).")
+		_, _ = fmt.Fprintln(os.Stdout, "Use swarm-file-system projects to verify authentication; the worker health check verifies its listener.")
+	}
+	if action == "down" {
+		_, _ = fmt.Fprintln(os.Stdout, "Local worker stopped. Deployment keys and PostgreSQL/R2 data are retained.")
+	}
+	return nil
+}
+
+func doctorCommand(ctx context.Context, args []string) error {
+	f := flag.NewFlagSet("doctor", flag.ContinueOnError)
+	mount := f.Bool("mount", false, "check local mount client dependencies instead of Docker")
+	backend := f.String("backend", "", "mount backend: fskit on macOS, empty for platform default")
+	if err := f.Parse(args); err != nil {
+		return err
+	}
+	if f.NArg() != 0 || (!*mount && *backend != "") {
+		return fmt.Errorf("usage: swarm-file-system doctor [--mount [--backend fskit]]")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	if !*mount {
+		return localhost.Doctor(ctx, os.Stdout)
+	}
+	if err := mountclient.CheckDependencies(ctx, *backend); err != nil {
+		return err
+	}
+	if runtime.GOOS == "linux" {
+		if _, err := exec.LookPath("fusermount3"); err != nil {
+			return fmt.Errorf("install fuse3 (fusermount3 is required for unmounting)")
+		}
+	}
+	_, _ = fmt.Fprintln(os.Stdout, "OK: OpenSSH and SSHFS client tools.")
+	if runtime.GOOS == "darwin" {
+		_, _ = fmt.Fprintln(os.Stdout, "macFUSE must also be installed and its extension enabled; a real mount verifies that setup.")
+	}
+	_, _ = fmt.Fprintln(os.Stdout, "No mount or cloud connection performed.")
+	return nil
+}
+
+func localLogin(dir string) (server, hostKey string, err error) {
+	server, err = localhost.Address(dir)
+	if err != nil {
+		return "", "", err
+	}
+	return server, filepath.Join(dir, "host_key.pub"), nil
+}

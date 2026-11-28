@@ -5,6 +5,9 @@ umask 077
 
 mode=${1:-serve}
 case "$mode" in serve|preflight) ;; *) echo 'usage: entrypoint.sh {serve|preflight}' >&2; exit 1 ;; esac
+gateway_config=${ANTONFS_GATEWAY_CONFIG:-/run/anton-fs/gateway.json}
+case "$gateway_config" in /run/anton-fs/gateway.json|/run/anton-fs-policy/gateway.secret) ;;
+    *) echo 'Unsupported gateway policy location.' >&2; exit 1 ;; esac
 cgroup_root=${ANTONFS_CGROUP_ROOT:-/sys/fs/cgroup}
 if [[ ! $cgroup_root =~ ^/[a-zA-Z0-9/_-]+$ ]]; then
     echo 'ANTONFS_CGROUP_ROOT must be a clean absolute cgroup v2 path.' >&2
@@ -96,10 +99,11 @@ probe_mounted=0
 echo 'Worker preflight passed: FUSE, Bubblewrap, cgroup v2, clone3, and cleanup.'
 if [[ $mode == preflight ]]; then exit 0; fi
 
-for file in /run/anton-fs/storage.env /run/anton-fs/gateway.json /run/anton-fs/host_key; do
+for file in /run/anton-fs/storage.env /run/anton-fs/host_key; do
     if [[ ! -s $file ]]; then echo "Missing required runtime secret file: $file" >&2; exit 1; fi
     chmod 600 "$file"
 done
+if [[ ! -s $gateway_config ]]; then echo 'Missing gateway policy file.' >&2; exit 1; fi
 # Only this fixed mountpoint is supervised below. The file is trusted shell
 # configuration, as with scripts/storage.sh; do not accept it from task code.
 (
@@ -108,8 +112,9 @@ done
 ) || { echo 'Hosted storage must use /usr/local/bin/juicefs and /srv/juicefs.' >&2; exit 1; }
 # Create empty mount targets for every configured role in the minimal runtime.
 # No shell, interpreter, credentials, or storage client is copied into it.
-targets=$(jq -er '[.Projects[].Roles[][] | .Target] | unique | .[]' /run/anton-fs/gateway.json)
+targets=$(jq -r '[(.Projects[].Roles[][] | .Target), (.Projects[] | select(.StateRoot != null and .StateRoot != "") | "/project/state")] | unique | .[]' "$gateway_config")
 while IFS= read -r target; do
+    [[ -z $target ]] && continue
     case "$target" in /project|/project/*|/memory|/memory/*|/inputs|/inputs/*) ;;
         *) echo 'Invalid runtime mount target in gateway configuration.' >&2; exit 1 ;; esac
     case "$target/" in *'/../'*|*'/./'*|*'//'*) echo 'Runtime mount targets must be clean paths.' >&2; exit 1 ;; esac
@@ -131,7 +136,7 @@ for ((attempt=0; attempt<240; attempt++)); do
     sleep 0.5
 done
 if [[ $cloud_mounted != 1 ]]; then echo 'Cloud mount readiness timed out.' >&2; exit 1; fi
-/usr/local/bin/anton-fs serve -config /run/anton-fs/gateway.json &
+/usr/local/bin/anton-fs serve -config "$gateway_config" &
 gateway_pid=$!
 wait -n "$mount_pid" "$gateway_pid" || true
 echo 'A required worker process exited; shutting down the worker.' >&2

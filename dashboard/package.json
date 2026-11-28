@@ -1,0 +1,20 @@
+{
+  "name": "swarm-file-system-dashboard",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "check": "astro check",
+    "test:e2e": "npm run build && playwright test"
+  },
+  "dependencies": {
+    "astro": "7.3.6"
+  },
+  "devDependencies": {
+    "@astrojs/check": "0.9.12",
+    "@playwright/test": "^1.65.0",
+    "typescript": "^5.9.3"
+  }
+}

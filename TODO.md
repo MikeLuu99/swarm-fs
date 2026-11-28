@@ -1,12 +1,12 @@
-# anton-fs roadmap and connection timeline
+# swarm-file-system roadmap and connection timeline
 
 The project will provide **four ways to connect to the same RBAC filesystem**.
 This is a proposed milestone order, not a dated delivery commitment.
 
 | Milestone | Connection method | User experience | Current status |
 | --- | --- | --- | --- |
-| 1 — current | **anton-fs CLI** | A local filesystem for your application. | Prototype implemented on Linux and macOS through SSH/SFTP + SSHFS. |
-| 2 — next | **anton-fs SDK** | Read files directly from your application. | Planned; no public application SDK/API yet. |
+| 1 — current | **swarm-file-system CLI** | A local filesystem for your application. | Prototype implemented on Linux and macOS through SSH/SFTP + SSHFS. |
+| 2 — next | **swarm-file-system SDK** | Read files directly from your application. | Planned; no public application SDK/API yet. |
 | 3 | **Kubernetes CSI** | Persistent volumes for your cluster. | Planned; no anton-fs CSI integration yet. |
 | 4 | **S3 API** | Connect with your SDK or the AWS CLI. | Planned; no RBAC-aware S3 endpoint yet. |
 
@@ -17,6 +17,8 @@ This is a proposed milestone order, not a dated delivery commitment.
 - [x] Enforce user/project roles through scoped mounts and sandboxed SFTP workers.
 - [x] Support Linux SSHFS/FUSE 3 and macOS SSHFS/macFUSE FSKit.
 - [x] Document separate Linux/macOS installation and mounting workflows.
+- [x] Add the `anton` CLI name, local Docker host initialization/lifecycle,
+  dependency checks, and pinned `login --local` using existing PostgreSQL/R2.
 - [x] Verify Linux boundaries automatically and macOS FSKit file operations
   against the configured remote volume.
 - [ ] Publish packaged client releases and simplify installation/onboarding.
@@ -64,8 +66,12 @@ This is a proposed milestone order, not a dated delivery commitment.
 
 ## Additional roadmap
 
-- [ ] Admin UI and SSO.
-- [ ] Agent collaboration, write coordination, and review/merge workflows.
+- [x] Local Astro admin dashboard: admin sign-in, SSH keys, identities,
+  memberships, directory roles, reviewed policy changes, and access previews.
+- [ ] SSO, delegated administrators, and remotely shared administration.
+- [x] Project message boards: channels, threads, authenticated authors, local SQLite, cursors, and retry-safe posts.
+- [x] Optional persistent private agent state, preserved across new sandbox sessions.
+- [ ] Automated agent orchestration, file conflict resolution, and review/merge workflows.
 - [ ] Remote sandboxed execution with prepared dependency environments.
 - [ ] gVisor backend assessment for arbitrary code on shared company workers.
 

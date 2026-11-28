@@ -3,26 +3,26 @@ title: Deploy to Fly.io
 description: Deploy the SSH/SFTP gateway and sandbox worker from a GitHub connection.
 ---
 
-This deploys the SSH/SFTP gateway and its Linux sandbox worker. PostgreSQL and R2 remain external services. Developers connect to port **2222** using the swarm-file-system CLI or SFTP; there is no HTTP website or admin dashboard yet.
+This procedure deploys the SSH/SFTP gateway and its Linux sandbox worker. PostgreSQL and R2 remain external services. Developers connect to port **2222** with the swarm-file-system CLI or SFTP. This deployment does not expose the separate [local admin dashboard](/swarm-file-system/admin/dashboard/) over HTTP.
 
 :::caution[Compatibility status]
-The hosted image is tested in a privileged Linux container, including read-back of existing PostgreSQL/R2 files and denial of out-of-role operations. It has not been verified on a real Fly Machine. Startup checks the Machine's capabilities before connecting to cloud storage or serving users.
+Tests check the hosted image in a privileged Linux container. They read existing PostgreSQL/R2 files. They deny out-of-role operations. No test covers a real Fly Machine. At startup, the worker checks the Machine's capabilities before it connects to cloud storage or serves users.
 
-Fly's guest cgroup configuration must expose writable **cgroup v2** with `cpu`, `memory`, `pids`, and `cgroup.kill`, plus working `clone3`, user namespaces, Bubblewrap, and `/dev/fuse`. If preflight fails, resolve the guest configuration with Fly or use a compatible Linux worker; the application does not weaken isolation.
+Fly's guest cgroup configuration must expose writable **cgroup v2** with `cpu`, `memory`, `pids`, and `cgroup.kill`. The configuration must also provide working `clone3`, user namespaces, Bubblewrap, and `/dev/fuse`. If preflight fails, resolve the guest configuration with Fly or use a compatible Linux worker. The application does not weaken isolation.
 :::
 
 ## 1. Prepare storage and identities
 
-Use an **existing, initialized** PostgreSQL/R2 JuiceFS volume. See the [storage setup](/swarm-file-system/admin/storage/) if you have not initialized one. Deployment never formats or migrates your cloud volume and never substitutes demo storage.
+Use an **existing, initialized** PostgreSQL/R2 JuiceFS volume. If you have not initialized a volume, see the [storage setup](/swarm-file-system/admin/storage/). Deployment never formats or migrates the cloud volume. Deployment never substitutes demo storage.
 
-Prepare a gateway JSON based on [the example](https://github.com/MikeLuu99/swarm-file-system/blob/main/config/gateway.example.json):
+Prepare a gateway JSON from [the example](https://github.com/MikeLuu99/swarm-file-system/blob/main/config/gateway.example.json):
 
-- Replace each user's placeholder with their SSH **public** key.
+- Replace each user's placeholder with that user's SSH **public** key.
 - Assign project memberships and directory roles.
 - Set each project's `Root` and `RunsRoot` to existing, separate directories under the volume. Granted source directories must already exist. Neither field may select the volume root.
 - Keep credentials and gateway keys outside granted directories.
 
-Use a stable, unencrypted gateway **host** key. Reuse an existing gateway host key when moving that service, or generate a new one once:
+Use a stable, unencrypted gateway **host** key. When you move the service, reuse the existing gateway host key. Otherwise, generate a new key once:
 
 ```sh
 mkdir -p bin/fly-inputs
@@ -30,7 +30,7 @@ chmod 700 bin/fly-inputs
 ssh-keygen -t ed25519 -N '' -f bin/fly-inputs/host_key
 ```
 
-Package your trusted `.env`, gateway JSON, and host key locally. Requires Python 3, Bash, and `ssh-keygen`; no Fly CLI or Fly login is needed:
+Package the trusted `.env`, gateway JSON, and host key on the local machine. This step requires Python 3, Bash, and `ssh-keygen`. It does not need the Fly CLI or a Fly login:
 
 ```sh
 python3 scripts/prepare-fly.py \
@@ -39,14 +39,16 @@ python3 scripts/prepare-fly.py \
   --host-key bin/fly-inputs/host_key
 ```
 
-This creates `bin/fly-deploy/` with directory mode `700` and files mode `600`. It copies only the documented storage settings, maps project paths from the configured mountpoint to `/srv/juicefs`, and preserves users and role grants. It makes no cloud connections or volume changes. It refuses to replace an existing output directory; use `--output bin/fly-deploy-next` for an update.
+The script creates `bin/fly-deploy/` with directory mode `700` and file mode `600`. It copies only the documented storage settings. It maps project paths from the configured mountpoint to `/srv/juicefs`. It preserves users and role grants. It makes no cloud connections or volume changes.
+
+If the output directory already exists, the script refuses to replace it. For an update, use `--output bin/fly-deploy-next`.
 
 ## 2. Connect GitHub in Fly's dashboard
 
-1. Choose an available app name and update `app` in the repository's `fly.toml` to match. Commit that setting. The default region is Seattle (`sea`); choose a region close to your metadata database.
+1. Choose an available app name. Update `app` in the repository's `fly.toml` to match. Commit that setting. The default region is Seattle (`sea`). Choose a region close to your metadata database.
 2. In [Fly's dashboard](https://fly.io/dashboard), launch an app from GitHub. Connect this repository and select the intended branch.
-3. Use the repository root as the working directory and `fly.toml` as the config path. Keep the existing config: it selects `deploy/Dockerfile.worker`, build target `hosted`, raw TCP port `2222`, and a 2 GB / 2 shared CPU Machine. Do not replace it with generated HTTP settings or provision another database.
-4. In the app's Secrets screen, add the following three names. Open `bin/fly-deploy/dashboard.secret` locally and copy the value after each `=` into the matching field. These are **single-line base64 values**, including any trailing `=` characters. Base64 is encoding, not encryption; treat the entire file as credentials.
+3. Use the repository root as the working directory. Use `fly.toml` as the config path. Keep the existing config. It selects `deploy/Dockerfile.worker`, build target `hosted`, raw TCP port `2222`, and a 2 GB / 2 shared CPU Machine. Do not replace it with generated HTTP settings. Do not provision another database.
+4. In the app's Secrets screen, add the following three names. Open `bin/fly-deploy/dashboard.secret` on the local machine. Copy the value after each `=` into the matching field. These are **single-line base64 values**, including any trailing `=` characters. Base64 is encoding, not encryption. Treat the entire file as credentials.
 
    | Fly app secret | Decoded file on the Machine |
    | --- | --- |
@@ -54,10 +56,10 @@ This creates `bin/fly-deploy/` with directory mode `700` and files mode `600`. I
    | `ANTONFS_GATEWAY_CONFIG` | `/run/swarm-file-system/gateway.json` |
    | `ANTONFS_SSH_HOST_KEY` | `/run/swarm-file-system/host_key` |
 
-5. Deploy or redeploy after saving all three secrets. If launch starts before secrets can be entered, the first attempt will fail closed; add the secrets and redeploy. Enable deploy-on-push if desired.
-6. Check Machines/scale and keep **one** running Machine for this prototype. `min_machines_running` does not cap the Machine count; Fly may initially create more than one. Autostop is disabled to preserve active mount sessions.
+5. Deploy or redeploy after saving all three secrets. If launch starts before the secrets can be entered, the first attempt fails closed. Add the secrets and redeploy. Enable deploy-on-push if desired.
+6. Check Machines/scale. Keep **one** running Machine for this prototype. `min_machines_running` does not cap the Machine count. Fly may initially create more than one Machine. Autostop is disabled to preserve active mount sessions.
 
-App secrets are runtime settings; do not put them in Docker build arguments, the repository, or `fly.toml`.
+App secrets are runtime settings. Do not put them in Docker build arguments, the repository, or `fly.toml`.
 
 ## 3. Check startup and networking
 
@@ -68,15 +70,17 @@ Worker preflight passed: FUSE, Bubblewrap, cgroup v2, clone3, and cleanup.
 swarm-file-system gateway listening on [::]:2222
 ```
 
-Before serving, the worker probes a disposable **local** SQLite/file-backed FUSE volume, runs a sandbox with actual resource controls, then unmounts the probe. It then mounts your existing PostgreSQL/R2 volume with `--no-internal`. The gateway starts only after that mount is ready. Loss of either required process stops the worker. Cloud mount logs remain in `/run/swarm-file-system/juicefs.log` on the Machine; do not paste them publicly.
+Before it serves users, the worker probes a disposable **local** SQLite/file-backed FUSE volume. It runs a sandbox with actual resource controls, then unmounts the probe. It mounts the existing PostgreSQL/R2 volume with `--no-internal`. The gateway starts only after that mount is ready. If either required process stops, the worker stops.
 
-For IPv4 clients, allocate a **dedicated IPv4** address for the app in Fly's networking/IP settings. Raw SSH cannot use Fly's shared IPv4 HTTP/TLS routing. Keep the port's handlers empty: adding HTTP, TLS termination, or PROXY protocol will break this SSH server. Dedicated IPv4 and the running Machine incur Fly charges.
+Cloud mount logs stay in `/run/swarm-file-system/juicefs.log` on the Machine. Do not paste those logs publicly.
 
-No Fly Volume is needed: file data and run directories live on JuiceFS, and metadata lives in PostgreSQL. The worker cache is ephemeral. The sandbox runtime contains only the static SFTP worker and empty grant mount targets; this deployment does not provide an interactive shell or Python tasks.
+For IPv4 clients, allocate a **dedicated IPv4** address for the app in Fly's networking/IP settings. Raw SSH cannot use Fly's shared IPv4 HTTP/TLS routing. Keep the port's handlers empty. If you add HTTP, TLS termination, or PROXY protocol, this SSH server stops working. Dedicated IPv4 and the running Machine incur Fly charges.
+
+The deployment needs no Fly Volume. File data and run directories live on JuiceFS. Metadata lives in PostgreSQL. The worker cache is ephemeral. The sandbox runtime contains only the static SFTP worker and empty grant mount targets. This deployment does not provide an interactive shell or Python tasks.
 
 ## 4. Connect from a laptop
 
-Give each approved user their username, project name, app hostname, and the **public** `bin/fly-deploy/host_key.pub` through a trusted channel.
+Through a trusted channel, give each approved user the username, project name, app hostname, and **public** `bin/fly-deploy/host_key.pub`.
 
 ```sh
 make build
@@ -89,13 +93,15 @@ bin/anton-fs projects
 bin/anton-fs mount acme ~/anton-workspace
 ```
 
-Use the actual project name and a local empty mountpoint. macOS mounts still require macFUSE and SSHFS; [client setup and plain SFTP](/swarm-file-system/developers/mount/) cover both. Clients never need the PostgreSQL or R2 credentials. Verify both an allowed operation and a denied operation before onboarding more users.
+Use the actual project name and a local empty mountpoint. macOS mounts still require macFUSE and SSHFS. [Client setup and plain SFTP](/swarm-file-system/developers/mount/) cover both. Clients never need the PostgreSQL or R2 credentials. Before you onboard more users, verify an allowed operation and a denied operation.
 
 ## Updates and local checks
 
-Code changes can deploy through the dashboard's GitHub connection. Policy or storage-secret changes require a new private bundle, updating the appropriate Fly secrets, and a restart/redeploy. Retain the host key and its backup across deployments. Updating policies this way disconnects active mounts; reconnect afterward. Do not change volume identity or initialize storage as a deploy step.
+Code changes can deploy through the dashboard's GitHub connection. Policy or storage-secret changes require a new private bundle. Update the appropriate Fly secrets. Restart or redeploy the app.
 
-Local checks, without cloud credentials:
+Retain the host key and its backup across deployments. When you update policies this way, active mounts disconnect. Reconnect them afterward. Do not change volume identity. Do not initialize storage as a deploy step.
+
+Run these local checks without cloud credentials:
 
 ```sh
 python3 scripts/test-prepare-fly.py
@@ -105,4 +111,4 @@ docker run --rm --privileged --cgroupns=host --network none \
   anton-fs-fly preflight
 ```
 
-Run the privileged check only in a disposable Linux VM or development container host: it enables controllers and creates/removes a dedicated cgroup parent.
+Run the privileged check only in a disposable Linux VM or development container host. It enables controllers. It creates and removes a dedicated cgroup parent.
