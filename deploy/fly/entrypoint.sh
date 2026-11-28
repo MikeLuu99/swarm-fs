@@ -112,7 +112,7 @@ if [[ ! -s $gateway_config ]]; then echo 'Missing gateway policy file.' >&2; exi
 ) || { echo 'Hosted storage must use /usr/local/bin/juicefs and /srv/juicefs.' >&2; exit 1; }
 # Create empty mount targets for every configured role in the minimal runtime.
 # No shell, interpreter, credentials, or storage client is copied into it.
-targets=$(jq -r '[(.Projects[].Roles[][] | .Target), (.Projects[] | select(.StateRoot != null and .StateRoot != "") | "/project/state")] | unique | .[]' "$gateway_config")
+targets=$(jq -r '[(.Projects[].Roles[]?[]? | .Target), (.Projects[] | select(.StateRoot != null and .StateRoot != "") | "/project/state")] | unique | .[]' "$gateway_config")
 while IFS= read -r target; do
     [[ -z $target ]] && continue
     case "$target" in /project|/project/*|/memory|/memory/*|/inputs|/inputs/*) ;;
@@ -136,7 +136,7 @@ for ((attempt=0; attempt<240; attempt++)); do
     sleep 0.5
 done
 if [[ $cloud_mounted != 1 ]]; then echo 'Cloud mount readiness timed out.' >&2; exit 1; fi
-/usr/local/bin/anton-fs serve -config "$gateway_config" &
+/usr/local/bin/anton-fs serve -config "$gateway_config" -cgroup-parent "$cgroup_parent" &
 gateway_pid=$!
 wait -n "$mount_pid" "$gateway_pid" || true
 echo 'A required worker process exited; shutting down the worker.' >&2

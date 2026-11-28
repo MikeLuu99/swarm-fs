@@ -38,9 +38,26 @@ import (
 // Server exposes project discovery, structured board RPC, and SFTP. ConfigFile is
 // re-read for authentication and periodically for active-session revocation.
 type Server struct {
-	ConfigFile   string
+	ConfigFile string
+	// CgroupParent pins a worker's provisioned delegation across policy reloads.
+	// It is set only by the trusted launcher, never by an SSH client.
+	CgroupParent string
 	PollInterval time.Duration
 	Log          *log.Logger
+}
+
+func (s Server) readConfig() (*Config, error) {
+	cfg, err := ReadConfig(s.ConfigFile)
+	if err != nil {
+		return nil, err
+	}
+	if s.CgroupParent != "" {
+		cfg.Runner.CgroupParent = s.CgroupParent
+		if err := cfg.Runner.Validate(); err != nil {
+			return nil, err
+		}
+	}
+	return cfg, nil
 }
 
 func (s Server) Serve(ctx context.Context, listener net.Listener) error {
@@ -48,7 +65,7 @@ func (s Server) Serve(ctx context.Context, listener net.Listener) error {
 	ctx, cancel := context.WithCancel(ctx)
 	var running sync.WaitGroup
 	defer func() { cancel(); running.Wait() }()
-	cfg, err := ReadConfig(s.ConfigFile)
+	cfg, err := s.readConfig()
 	if err != nil {
 		return err
 	}
@@ -95,11 +112,11 @@ func (s Server) Serve(ctx context.Context, listener net.Listener) error {
 }
 
 func (s Server) connection(parent context.Context, raw net.Conn, signer ssh.Signer) {
-	if _, err := ReadConfig(s.ConfigFile); err != nil {
+	if _, err := s.readConfig(); err != nil {
 		return
 	}
 	sc := &ssh.ServerConfig{MaxAuthTries: 3, PublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
-		current, err := ReadConfig(s.ConfigFile)
+		current, err := s.readConfig()
 		if err != nil {
 			return nil, os.ErrPermission
 		}
@@ -124,7 +141,7 @@ func (s Server) connection(parent context.Context, raw net.Conn, signer ssh.Sign
 	if err != nil {
 		return
 	}
-	cfg, err := ReadConfig(s.ConfigFile)
+	cfg, err := s.readConfig()
 	if err != nil {
 		return
 	}
@@ -145,7 +162,7 @@ func (s Server) connection(parent context.Context, raw net.Conn, signer ssh.Sign
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				current, err := ReadConfig(s.ConfigFile)
+				current, err := s.readConfig()
 				if err != nil {
 					cancel()
 					return

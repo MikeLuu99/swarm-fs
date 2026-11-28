@@ -93,7 +93,7 @@ Run 'swarm-fs doctor' to check Docker or 'swarm-fs doctor --mount' for client to
 		return nil
 	}
 	if cache {
-		if err := localhost.EnableCache(*dir); err != nil {
+		if err := localhost.EnableCache(ctx, *dir); err != nil {
 			return err
 		}
 	}

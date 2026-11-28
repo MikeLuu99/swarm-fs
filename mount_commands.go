@@ -79,6 +79,7 @@ administrator-approved SSH key and a host public key supplied by the admin.`)
 	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	if args[0] == "serve" {
 		config := f.String("config", "", "administrator-owned gateway JSON")
+		cgroupParent := f.String("cgroup-parent", "", "trusted worker cgroup parent override")
 		if err := f.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -95,7 +96,7 @@ administrator-approved SSH key and a host public key supplied by the admin.`)
 		}
 		defer func() { _ = listener.Close() }()
 		log.Printf("anton-fs gateway listening on %s", listener.Addr())
-		return (gateway.Server{ConfigFile: *config, Log: log.Default()}).Serve(ctx, listener)
+		return (gateway.Server{ConfigFile: *config, CgroupParent: *cgroupParent, Log: log.Default()}).Serve(ctx, listener)
 	}
 	if args[0] == "unmount" {
 		if err := f.Parse(args[1:]); err != nil {

@@ -56,6 +56,28 @@ class BundleTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     prepare.make_bundle(self.env, self.cfg, b"key")
 
+    def test_optional_state_root_is_remapped(self):
+        for state in (None, "", "/old/mount/team/state"):
+            with self.subTest(state=state):
+                project = self.cfg["Projects"]["acme"]
+                if state is None:
+                    project.pop("StateRoot", None)
+                else:
+                    project["StateRoot"] = state
+                bundle = prepare.make_bundle(self.env, self.cfg, b"key")
+                actual = json.loads(bundle["gateway.secret"])["Projects"]["acme"]
+                if state:
+                    self.assertEqual(actual["StateRoot"], "/srv/juicefs/team/state")
+                else:
+                    self.assertFalse(actual.get("StateRoot"))
+
+    def test_reject_unsafe_state_root(self):
+        for state in ("/elsewhere/state", "/old/mount", "/old/mount/../state", "/old/mount/team/./state"):
+            with self.subTest(state=state):
+                self.cfg["Projects"]["acme"]["StateRoot"] = state
+                with self.assertRaises(ValueError):
+                    prepare.make_bundle(self.env, self.cfg, b"key")
+
     def test_reject_password_in_url(self):
         self.env["META_URL"] = "postgres://user:password@example.invalid/db"
         with self.assertRaises(ValueError):

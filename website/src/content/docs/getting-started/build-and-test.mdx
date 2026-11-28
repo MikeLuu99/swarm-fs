@@ -32,7 +32,7 @@ The primary executable is `bin/swarm-fs`. `bin/swarm-file-system`, `bin/anton`, 
 | `make test-linux` | Build the worker and run the disposable Linux/FUSE boundary tests. |
 | `make test-neon-r2` | Manual test against the configured Neon/R2 development volume; creates and removes its own test namespace. |
 | `make local-up` / `make local-down` | Start or stop the local Docker / OrbStack worker. |
-| `make test-deploy` | Validate the Fly preparation script and entrypoint. |
+| `make test-deploy` | Validate deployment packaging, worker scripts, and failure cleanup. |
 | `make dashboard` | Build the CLI and Astro UI, then start the local admin dashboard. |
 | `make dashboard-build` | Install locked dashboard dependencies and build static assets. |
 | `make dashboard-check` | Run Astro/TypeScript checks for the dashboard. |
@@ -172,3 +172,5 @@ The website renders diagrams to SVG during the build using Pele and its existing
 npm --prefix website ci
 npm --prefix website run build
 ```
+
+The Linux Go CI job also runs the generated configuration through `docker compose config`. Run it locally with `ANTONFS_TEST_COMPOSE=1 go test . -run '^TestLocalHostComposeAndGeneratedIdentity$' -count=1` when Docker Compose is installed. Cleanup tests inject a failed volume removal and verify that remaining resources are still attempted and the original test failure is preserved.

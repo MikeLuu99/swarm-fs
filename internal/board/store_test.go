@@ -175,3 +175,23 @@ func TestBoardRefusesUnknownSchema(t *testing.T) {
 		t.Fatal("unknown schema was migrated implicitly")
 	}
 }
+
+func TestDecodeRequestByteLimit(t *testing.T) {
+	request := `{"Action":"messages"}`
+	for _, size := range []int{MaxRequestBytes - 1, MaxRequestBytes, MaxRequestBytes + 1, MaxRequestBytes + 4096} {
+		data := request + strings.Repeat(" ", size-len(request))
+		err := Decode(strings.NewReader(data), new(Request))
+		if (err == nil) != (size <= MaxRequestBytes) {
+			t.Fatalf("%d bytes: %v", size, err)
+		}
+	}
+	hidden := request + strings.Repeat(" ", MaxRequestBytes-len(request)) + `{}`
+	if err := Decode(strings.NewReader(hidden), new(Request)); err == nil {
+		t.Fatal("trailing JSON beyond limit accepted")
+	}
+	for _, data := range []string{request + `{}`, `{"Unknown":true}`, ""} {
+		if err := Decode(strings.NewReader(data), new(Request)); err == nil {
+			t.Fatal("invalid JSON accepted")
+		}
+	}
+}

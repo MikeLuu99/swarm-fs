@@ -585,7 +585,7 @@ func TestLocalHostPersistentCacheUpgrade(t *testing.T) {
 	if count(read()) != 0 {
 		t.Fatal("legacy cache settings changed without opt-in")
 	}
-	if err := localhost.EnableCache(o.Dir); err != nil {
+	if err := localhost.EnableCache(t.Context(), o.Dir); err != nil {
 		t.Fatal(err)
 	}
 	up()
@@ -641,6 +641,93 @@ func TestLocalHostCacheBudgetValidation(t *testing.T) {
 			}
 			if _, err := os.Stat(o.Dir); !os.IsNotExist(err) {
 				t.Fatal("invalid cache budget created deployment state")
+			}
+		})
+	}
+}
+
+func TestFailedCacheOptInPreservesStartup(t *testing.T) {
+	for _, change := range []string{"directory", "budget", "mount", "namespace"} {
+		t.Run(change, func(t *testing.T) {
+			_, o := localHostFixture(t)
+			if err := localhost.Init(t.Context(), o); err != nil {
+				t.Fatal(err)
+			}
+			host, err := localhost.Load(o.Dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			host.PersistentCache = false
+			data, err := json.Marshal(host)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(o.Dir, "host.json"), data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			composeFile := filepath.Join(o.Dir, "compose.json")
+			if change == "directory" || change == "budget" {
+				file, err := os.OpenFile(filepath.Join(o.Dir, "storage.secret"), os.O_APPEND|os.O_WRONLY, 0600)
+				if err != nil {
+					t.Fatal(err)
+				}
+				setting := "JUICEFS_CACHE_DIR=/custom/cache\n"
+				if change == "budget" {
+					setting = "JUICEFS_BUFFER_SIZE_MB=0\n"
+				}
+				_, writeErr := io.WriteString(file, setting)
+				if err := errors.Join(writeErr, file.Close()); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				data, err := os.ReadFile(composeFile)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var doc map[string]any
+				if err := json.Unmarshal(data, &doc); err != nil {
+					t.Fatal(err)
+				}
+				if change == "namespace" {
+					doc["volumes"].(map[string]any)["read_cache"] = map[string]any{"name": "custom-existing-cache"}
+				} else {
+					for _, v := range doc["services"].(map[string]any)["gateway"].(map[string]any)["volumes"].([]any) {
+						m := v.(map[string]any)
+						if m["target"] == "/var/cache/anton-fs" {
+							m["source"] = "custom-existing-cache"
+						}
+					}
+				}
+				data, err = json.Marshal(doc)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(composeFile, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, err := os.ReadFile(composeFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := localhost.EnableCache(t.Context(), o.Dir); err == nil {
+				t.Fatal("unsafe cache opt-in succeeded")
+			}
+			host, err = localhost.Load(o.Dir)
+			if err != nil || host.PersistentCache {
+				t.Fatal("failed opt-in persisted cache flag")
+			}
+			after, err := os.ReadFile(composeFile)
+			if err != nil || !bytes.Equal(before, after) {
+				t.Fatal("failed opt-in changed Compose storage")
+			}
+			bin := t.TempDir()
+			if err := os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			if err := localhost.Run(t.Context(), o.Dir, "up", false, false, io.Discard, io.Discard); err != nil {
+				t.Fatalf("failed opt-in wedged startup: %v", err)
 			}
 		})
 	}

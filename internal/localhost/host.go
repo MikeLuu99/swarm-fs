@@ -431,15 +431,14 @@ policy=$(mktemp /run/anton-fs/gateway.XXXXXX)
 trap 'rm -f "$policy"' EXIT
 cat > "$policy"
 cmp -s "$policy" /run/anton-fs-policy/gateway.secret || exit 1
-targets=$(jq -r '[(.Projects[].Roles[][] | .Target), (.Projects[] | select(.StateRoot != null and .StateRoot != "") | "/project/state")] | unique | .[]' "$policy")
+targets=$(jq -r '[(.Projects[].Roles[]?[]? | .Target), (.Projects[] | select(.StateRoot != null and .StateRoot != "") | "/project/state")] | unique | .[]' "$policy")
 while IFS= read -r target; do
     [[ -z $target ]] && continue
     case "$target" in /project|/project/*|/memory|/memory/*|/inputs|/inputs/*) ;;
         *) exit 1 ;; esac
     case "$target/" in *'/../'*|*'/./'*|*'//'*) exit 1 ;; esac
     mkdir -p -- "/srv/agent-runtime$target"
-done <<< "$targets"
-mv -f "$policy" /run/anton-fs/gateway.json`
+done <<< "$targets"`
 	cmd := exec.CommandContext(ctx, "docker", append(base, "exec", "-T", "gateway", "bash", "-ec", script)...)
 	cmd.Stdin = strings.NewReader(string(data))
 	if err := cmd.Run(); err != nil {
@@ -703,10 +702,17 @@ func cacheSettings(settings map[string]string) (map[string]string, error) {
 }
 
 // EnableCache opts an existing deployment into persistent read-cache storage.
-// The next explicit host up applies it; neither cloud storage nor cache data is moved.
-func EnableCache(dir string) error {
+// Validate and prepare configuration before recording opt-in. The next host up
+// applies container changes; neither cloud storage nor cache data is moved.
+func EnableCache(ctx context.Context, dir string) error {
+	if err := enableBoardStorage(dir); err != nil {
+		return err
+	}
 	cfg, err := Load(dir)
 	if err != nil {
+		return err
+	}
+	if err := enableCacheStorage(ctx, dir, cfg.BoardNamespace); err != nil {
 		return err
 	}
 	cfg.PersistentCache = true

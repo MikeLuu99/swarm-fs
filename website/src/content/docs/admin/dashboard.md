@@ -47,6 +47,8 @@ Session lifetime and connection limits are shown for context. They are not edita
 
 ## Saving and enforcing changes
 
+Policy saves and delivery run in order. A pending worker delivery does not block sign-in, sign-out, policy reads, access checks, or board requests. The dashboard reports the saved revision as pending until delivery finishes. Delivery verifies the read-only mounted policy and prepares its runtime targets; the gateway continues reading that canonical file.
+
 The API uses the same gateway configuration decoder as the SSH server. It validates the entire proposed policy. It rejects unsafe or overlapping grants. It checks the browser's base revision. It replaces the private policy file atomically with mode `600`.
 
 If another browser or an external tool has a newer revision, the API reports a conflict. It does not overwrite that revision silently.

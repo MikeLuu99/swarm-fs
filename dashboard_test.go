@@ -413,3 +413,81 @@ func TestDashboardBoardScopeAndVerifiedAuthor(t *testing.T) {
 		t.Fatal("unauthenticated board read permitted")
 	}
 }
+
+func TestDashboardResponsiveDuringPolicyDelivery(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	defer unblock()
+	f := newAdminFixture(t, func(ctx context.Context, _ []byte) (bool, error) {
+		close(entered)
+		select {
+		case <-release:
+			return true, nil
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+	})
+	f.server.Client().Timeout = 2 * time.Second
+	state := f.state(t)
+	delete(state.Policy.Users, "bob")
+	data, err := json.Marshal(map[string]any{"Revision": state.Revision, "Policy": state.Policy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest("PUT", f.server.URL+"/api/policy", bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Origin", f.server.URL)
+	req.Header.Set("X-Anton-Admin", "1")
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(f.cookie)
+	type result struct {
+		status int
+		err    error
+	}
+	done := make(chan result, 1)
+	go func() {
+		response, err := f.server.Client().Do(req)
+		if err != nil {
+			done <- result{err: err}
+			return
+		}
+		_ = response.Body.Close()
+		done <- result{status: response.StatusCode}
+	}()
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("delivery did not start")
+	}
+	pending := f.state(t)
+	if pending.Delivery != "pending" || pending.Revision == state.Revision {
+		t.Fatal("pending policy not readable during delivery")
+	}
+	response := f.request(t, "POST", "/api/login", map[string]string{"Code": f.admin.LoginCode()})
+	_ = response.Body.Close()
+	if response.StatusCode != 200 || len(response.Cookies()) != 1 {
+		t.Fatal("login blocked by delivery")
+	}
+	newCookie := response.Cookies()[0]
+	response = f.request(t, "POST", "/api/logout", nil)
+	_ = response.Body.Close()
+	if response.StatusCode != 200 {
+		t.Fatal("logout blocked by delivery")
+	}
+	response = f.request(t, "GET", "/api/state", nil)
+	_ = response.Body.Close()
+	if response.StatusCode != 401 {
+		t.Fatal("logged out cookie still valid")
+	}
+	unblock()
+	if result := <-done; result.err != nil || result.status != 200 {
+		t.Fatalf("delivery failed: %+v", result)
+	}
+	f.cookie = newCookie
+	if state := f.state(t); state.Delivery != "delivered" {
+		t.Fatal("completed delivery not reflected")
+	}
+}
