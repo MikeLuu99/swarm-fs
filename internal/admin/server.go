@@ -78,6 +78,7 @@ type Server struct {
 	o                Options
 	code             string
 	mu               sync.Mutex
+	policyMu         sync.Mutex // Serialize policy saves and delivery, independently of login/state.
 	sessions         map[string]time.Time
 	events           []Event
 	deliveryRevision string
@@ -139,15 +140,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	cookie, err := r.Cookie("anton_admin")
-	if err != nil || !s.sessions[cookie.Value].After(time.Now()) {
+	authorized := err == nil && s.sessions[cookie.Value].After(time.Now())
+	s.mu.Unlock()
+	if !authorized {
 		fail(w, http.StatusUnauthorized, "Sign in with the access code from your Swarm terminal.")
 		return
 	}
 	switch {
 	case r.Method == http.MethodPost && r.URL.Path == "/api/logout":
+		s.mu.Lock()
 		delete(s.sessions, cookie.Value)
+		s.mu.Unlock()
 		http.SetCookie(w, &http.Cookie{Name: "anton_admin", Path: "/api", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
 		writeJSON(w, map[string]bool{"OK": true})
 	case r.Method == http.MethodGet && r.URL.Path == "/api/state":
@@ -217,6 +221,8 @@ func (s *Server) snapshot(cfg *gateway.Config, data []byte) Snapshot {
 			}
 		}
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	events := append([]Event{}, s.events...)
 	delivery := "unverified"
 	if s.o.Publish == nil {
@@ -295,6 +301,8 @@ func (s *Server) update(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
+	s.policyMu.Lock()
+	defer s.policyMu.Unlock()
 	cfg, old, err := s.read()
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "Cannot read the current policy.")
@@ -341,6 +349,9 @@ func (s *Server) update(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, "Could not save policy; check local file permissions.")
 		return
 	}
+	s.mu.Lock()
+	s.deliveryRevision, s.delivered = revision(data), false
+	s.mu.Unlock()
 	applied := false
 	message := "Policy saved. The gateway must read this file to enforce it."
 	if s.o.Publish != nil {
@@ -356,11 +367,13 @@ func (s *Server) update(w http.ResponseWriter, r *http.Request) {
 			message = "Policy saved locally. Start the local worker to enforce it."
 		}
 	}
-	s.deliveryRevision, s.delivered = revision(data), applied
+	s.mu.Lock()
+	s.delivered = applied
 	s.events = append([]Event{{Time: time.Now().UTC(), Action: "Policy saved", Summary: fmt.Sprintf("%d identities · %d projects", len(cfg.Users), len(cfg.Projects))}}, s.events...)
 	if len(s.events) > 30 {
 		s.events = s.events[:30]
 	}
+	s.mu.Unlock()
 	writeJSON(w, struct {
 		State   Snapshot
 		Applied bool

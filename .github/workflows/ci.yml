@@ -48,6 +48,11 @@ jobs:
           go-version-file: go.mod
       - run: go mod verify
       - run: make test vet build test-deploy
+      - name: Validate generated Docker Compose configuration
+        if: runner.os == 'Linux'
+        run: go test . -run '^TestLocalHostComposeAndGeneratedIdentity$' -count=1
+        env:
+          ANTONFS_TEST_COMPOSE: '1'
 
   linux-boundaries:
     name: Linux sandbox and FUSE boundaries

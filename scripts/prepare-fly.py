@@ -45,7 +45,9 @@ def make_bundle(env, gateway, host_key):
     for project in cfg["Projects"].values():
         if project.get("Agents"):
             raise ValueError("Gateway policies must not define Agents")
-        for field in ("Root", "RunsRoot"):
+        for field in ("Root", "RunsRoot", "StateRoot"):
+            if field == "StateRoot" and not project.get(field):
+                continue
             path = PurePosixPath(project[field])
             if not path.is_absolute() or ".." in path.parts or str(path) != project[field]:
                 raise ValueError(f"Project {field} must be a clean absolute path")
