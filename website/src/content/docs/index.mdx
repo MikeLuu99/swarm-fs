@@ -1,22 +1,22 @@
 ---
-title: swarm-file-system
+title: swarm-fs
 description: An RBAC filesystem for teams and AI agents that uses JuiceFS.
 template: splash
 hero:
   tagline: Give each user and agent a controlled view of one shared filesystem, based on their role.
   actions:
     - text: Get started
-      link: /swarm-file-system/getting-started/introduction/
+      link: /swarm-fs/getting-started/introduction/
       icon: right-arrow
     - text: View on GitHub
-      link: https://github.com/MikeLuu99/swarm-file-system
+      link: https://github.com/MikeLuu99/swarm-fs
       icon: external
       variant: minimal
 ---
 
 import { Card, CardGrid, LinkCard, Aside } from '@astrojs/starlight/components';
 
-swarm-file-system adds an authorization layer in front of a shared [JuiceFS](https://juicefs.com/) volume. An administrator assigns roles. Each role grants read-only or read/write access to directories. A trusted Linux worker enforces these grants with Bubblewrap and cgroups v2. The worker applies the grants when a developer mounts a project or an agent runs a task.
+swarm-fs adds an authorization layer in front of a shared [JuiceFS](https://juicefs.com/) volume. An administrator assigns roles. Each role grants read-only or read/write access to directories. A trusted Linux worker enforces these grants with Bubblewrap and cgroups v2. The worker applies the grants when a developer mounts a project or an agent runs a task.
 
 <Aside type="caution" title="Early prototype">
 	The prototype includes SSH authentication, project memberships, directory roles,
@@ -30,31 +30,31 @@ swarm-file-system adds an authorization layer in front of a shared [JuiceFS](htt
 <CardGrid stagger>
 	<Card title="Understand the model" icon="open-book">
 		Learn how roles become directory grants. Learn where the trust boundary is.
-		[Introduction](/swarm-file-system/getting-started/introduction/)
+		[Introduction](/swarm-fs/getting-started/introduction/)
 	</Card>
 	<Card title="Set up storage" icon="database">
 		Connect a JuiceFS volume that uses PostgreSQL metadata and Cloudflare R2 objects.
-		[Storage guide](/swarm-file-system/admin/storage/)
+		[Storage guide](/swarm-fs/admin/storage/)
 	</Card>
 	<Card title="Prepare a gateway" icon="server">
 		Generate a host key. Configure users and projects. Start the SSH/SFTP service.
-		[Gateway setup](/swarm-file-system/admin/gateway/)
+		[Gateway setup](/swarm-fs/admin/gateway/)
 	</Card>
 	<Card title="Mount a project" icon="laptop">
 		Sign in from Linux or macOS. Mount only the directories that your role grants.
-		[Developer guide](/swarm-file-system/developers/mount/)
+		[Developer guide](/swarm-fs/developers/mount/)
 	</Card>
 	<Card title="Manage permissions" icon="setting">
 		Use the local dashboard. Approve keys. Assign roles. Review directory access.
-		[Local admin dashboard](/swarm-file-system/admin/dashboard/)
+		[Local admin dashboard](/swarm-fs/admin/dashboard/)
 	</Card>
 	<Card title="Run an agent" icon="rocket">
 		Run agent code inside the worker's Bubblewrap sandbox with cgroup limits.
-		[Agent execution](/swarm-file-system/agents/run/)
+		[Agent execution](/swarm-fs/agents/run/)
 	</Card>
 	<Card title="Browse the reference" icon="list-format">
 		Commands, configuration fields, filesystem semantics, and the roadmap.
-		[Reference](/swarm-file-system/reference/cli/)
+		[Reference](/swarm-fs/reference/cli/)
 	</Card>
 </CardGrid>
 
@@ -64,17 +64,17 @@ The roadmap defines four access methods for the same role-scoped filesystem. Onl
 
 | Method | Purpose | Status |
 | --- | --- | --- |
-| **swarm-file-system CLI** | A local filesystem for your application. | Prototype on Linux and macOS. |
-| **swarm-file-system SDK** | Read files directly from your application. | Planned. |
+| **swarm-fs CLI** | A local filesystem for your application. | Prototype on Linux and macOS. |
+| **swarm-fs SDK** | Read files directly from your application. | Planned. |
 | **Kubernetes CSI** | Persistent volumes for your cluster. | Planned. |
 | **S3 API** | Connect with an SDK or the AWS CLI. | Planned. |
 
-See the [roadmap](/swarm-file-system/reference/roadmap/) for milestones and remaining work.
+See the [roadmap](/swarm-fs/reference/roadmap/) for milestones and remaining work.
 
 ## Learn more
 
 <CardGrid>
-	<LinkCard title="How access control works" href="/swarm-file-system/getting-started/how-it-works/" description="Architecture, role grants, and the enforcement boundary." />
-	<LinkCard title="Build and test" href="/swarm-file-system/getting-started/build-and-test/" description="Build the CLI and run the disposable Linux boundary tests." />
-	<LinkCard title="Configuration reference" href="/swarm-file-system/reference/configuration/" description="Every field in gateway.json, policy.json, and the storage environment." />
+	<LinkCard title="How access control works" href="/swarm-fs/getting-started/how-it-works/" description="Architecture, role grants, and the enforcement boundary." />
+	<LinkCard title="Build and test" href="/swarm-fs/getting-started/build-and-test/" description="Build the CLI and run the disposable Linux boundary tests." />
+	<LinkCard title="Configuration reference" href="/swarm-fs/reference/configuration/" description="Every field in gateway.json, policy.json, and the storage environment." />
 </CardGrid>

@@ -16,35 +16,35 @@ const navigation = [
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light" />
-    <meta name="description" content="Your local Swarm control plane. Manage identities, SSH authentication, and directory permissions." />
+    <meta name="description" content="Your local swarm-fs control plane. Manage identities, SSH authentication, and directory permissions." />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>Swarm · Access control</title>
+    <title>swarm-fs · Access control</title>
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to content</a>
     <section id="login-screen" class="login-screen" aria-labelledby="login-title">
       <div class="login-story">
-        <a class="brand" href="/" aria-label="Swarm home"><span class="brand-mark">s</span><span>swarm<span class="brand-dot">.</span></span></a>
+        <a class="brand" href="/" aria-label="swarm-fs home"><span class="brand-mark">s</span><span>swarm-fs<span class="brand-dot">.</span></span></a>
         <div class="login-intro"><span class="eyebrow">A SHARED FILESYSTEM. CLEAR BOUNDARIES.</span><h1>Your filesystem.<br />Your rules.</h1><p>Give every person and agent the access they need.<br class="desktop-break" /> Keep everything else out of reach.</p>
           <div class="tree-card" aria-hidden="true"><div class="tree-header"><Icon name="folder" /><span>workspace</span><span class="tree-badge">RBAC enabled</span></div><div class="tree-row"><span class="tree-branch">├──</span><Icon name="folder" /><span>frontend</span><span class="badge green">read & write</span></div><div class="tree-row"><span class="tree-branch">├──</span><Icon name="folder" /><span>backend</span><span class="badge blue">read only</span></div><div class="tree-row"><span class="tree-branch">└──</span><Icon name="lock" /><span>private</span><span class="badge neutral">no access</span></div><div class="tree-footer"><span class="status-dot"></span> One filesystem. Scoped to each identity.</div></div>
         </div>
         <p class="login-footnote">Built on JuiceFS. Made for people and agents.</p>
       </div>
-      <div class="login-panel"><div class="login-form-wrap"><div class="login-icon"><Icon name="shield" /></div><span class="eyebrow">LOCAL CONTROL PLANE</span><h2 id="login-title">Welcome to Swarm</h2><p>Enter the access code from your terminal to manage this filesystem.</p><form id="login-form"><label for="access-code">Admin access code</label><input id="access-code" name="code" type="password" autocomplete="off" placeholder="Paste your access code" required /><p class="field-hint">Printed when you run <code>swarm-file-system dashboard</code>.</p><p id="login-error" class="form-error" role="alert"></p><button class="button primary full" type="submit">Open dashboard <Icon name="arrow" /></button></form><div class="local-assurance"><Icon name="lock" /><span>Runs on your machine. Your credentials stay here.</span></div></div><span class="login-version">swarm-file-system / local administration</span></div>
+      <div class="login-panel"><div class="login-form-wrap"><div class="login-icon"><Icon name="shield" /></div><span class="eyebrow">LOCAL CONTROL PLANE</span><h2 id="login-title">Welcome to swarm-fs</h2><p>Enter the access code from your terminal to manage this filesystem.</p><form id="login-form"><label for="access-code">Admin access code</label><input id="access-code" name="code" type="password" autocomplete="off" placeholder="Paste your access code" required /><p class="field-hint">Printed when you run <code>swarm-fs dashboard</code>.</p><p id="login-error" class="form-error" role="alert"></p><button class="button primary full" type="submit">Open dashboard <Icon name="arrow" /></button></form><div class="local-assurance"><Icon name="lock" /><span>Runs on your machine. Your credentials stay here.</span></div></div><span class="login-version">swarm-fs / local administration</span></div>
     </section>
 
     <div id="app" class="app" hidden>
       <aside class="sidebar" aria-label="Main navigation">
-        <a class="brand" href="/" aria-label="Swarm home"><span class="brand-mark">s</span><span>swarm<span class="brand-dot">.</span></span></a>
+        <a class="brand" href="/" aria-label="swarm-fs home"><span class="brand-mark">s</span><span>swarm-fs<span class="brand-dot">.</span></span></a>
         <div class="workspace-switch"><span class="workspace-avatar"><Icon name="folder" /></span><div><strong>Local workspace</strong><span>Personal deployment</span></div><span class="small-chevron">⌄</span></div>
         <div class="nav-label">WORKSPACE</div>
         <nav>{navigation.map(item => <button class="nav-item" data-page={item.id} type="button"><Icon name={item.icon} /><span>{item.name}</span>{item.id === 'identities' && <span id="nav-identity-count" class="nav-count">0</span>}</button>)}</nav>
-        <div class="sidebar-bottom"><div class="local-instance"><span class="status-dot"></span><div><strong>Local instance</strong><span id="sidebar-address">127.0.0.1</span></div><span class="tiny-label">LOCAL</span></div><a class="nav-item muted" href="https://github.com/MikeLuu99/swarm-file-system" target="_blank" rel="noreferrer"><Icon name="book" /><span>Documentation</span><span class="external-arrow">↗</span></a><button class="nav-item muted" id="sign-out" type="button"><Icon name="logout" /><span>Sign out</span></button><div class="sidebar-version">swarm-file-system <span>local control plane</span></div></div>
+        <div class="sidebar-bottom"><div class="local-instance"><span class="status-dot"></span><div><strong>Local instance</strong><span id="sidebar-address">127.0.0.1</span></div><span class="tiny-label">LOCAL</span></div><a class="nav-item muted" href="https://mikeluu99.github.io/swarm-fs/" target="_blank" rel="noreferrer"><Icon name="book" /><span>Documentation</span><span class="external-arrow">↗</span></a><button class="nav-item muted" id="sign-out" type="button"><Icon name="logout" /><span>Sign out</span></button><div class="sidebar-version">swarm-fs <span>local control plane</span></div></div>
       </aside>
       <div class="workspace-body">
         <header class="topbar"><div class="breadcrumb"><Icon name="folder" /><span>Workspace</span><span class="breadcrumb-slash">/</span><strong id="breadcrumb-title">Overview</strong></div><div class="topbar-right"><span class="environment-pill"><span class="status-dot"></span> Local environment</span><span class="header-divider"></span><span class="admin-avatar">A</span><div class="admin-info"><strong>Local admin</strong><span>Administrator</span></div><button id="mobile-sign-out" class="icon-button mobile-only" type="button" aria-label="Sign out"><Icon name="logout" /></button></div></header>
         <main id="main" tabindex="-1"><div id="page-content" aria-live="polite"></div></main>
-        <footer class="app-footer"><span><span class="status-dot"></span> All changes stay in your local control plane</span><span>Powered by JuiceFS <span class="footer-dot">·</span> swarm-file-system</span></footer>
+        <footer class="app-footer"><span><span class="status-dot"></span> All changes stay in your local control plane</span><span>Powered by JuiceFS <span class="footer-dot">·</span> swarm-fs</span></footer>
       </div>
       <div id="draft-bar" class="draft-bar" hidden><span><span class="draft-dot"></span><strong id="draft-count">Unpublished changes</strong><span class="draft-detail">Review before applying to the gateway.</span></span><div><button class="button secondary" id="discard-draft" type="button">Discard</button><button class="button primary" id="review-draft" type="button">Review changes <Icon name="arrow" /></button></div></div>
     </div>

@@ -3,13 +3,13 @@ title: Roadmap
 description: The four connection methods and proposed milestone order.
 ---
 
-swarm-file-system will provide **four ways to connect to the same RBAC filesystem**. This is a proposed milestone order, not a dated delivery commitment.
+swarm-fs will provide **four ways to connect to the same RBAC filesystem**. This is a proposed milestone order, not a dated delivery commitment.
 
 | Milestone | Connection method | User experience | Current status |
 | --- | --- | --- | --- |
-| 1 — current | **swarm-file-system CLI** | A local filesystem for your application. | Prototype on Linux and macOS through SSH/SFTP + SSHFS. |
-| 2 — next | **swarm-file-system SDK** | Read files directly from your application. | Planned. No public application SDK/API yet. |
-| 3 | **Kubernetes CSI** | Persistent volumes for your cluster. | Planned. No swarm-file-system CSI integration yet. |
+| 1 — current | **swarm-fs CLI** | A local filesystem for your application. | Prototype on Linux and macOS through SSH/SFTP + SSHFS. |
+| 2 | **swarm-fs SDK** | Read files directly from your application. | Planned. No public application SDK/API yet. |
+| 3 | **Kubernetes CSI** | Persistent volumes for your cluster. | Planned. No swarm-fs CSI integration yet. |
 | 4 | **S3 API** | Connect with an SDK or the AWS CLI. | Planned. No RBAC-aware S3 endpoint yet. |
 
 ## Milestone 1: CLI mounts
@@ -22,6 +22,23 @@ swarm-file-system will provide **four ways to connect to the same RBAC filesyste
 - [x] Linux boundary tests and macOS FSKit file-operation checks.
 - [ ] Packaged client releases and simplified installation/onboarding.
 - [ ] Improved session expiry/reconnect UX while preserving revocation.
+
+## Milestone 1.1: Caching and performance — in progress
+
+Caching supports all four access methods. Start with the existing JuiceFS worker
+cache before the SDK, then evaluate client and multi-worker caching. See
+[caching design and Archil research](/swarm-fs/reference/caching/).
+
+- [ ] C1: Cold/warm benchmarks for code, agent handoffs, and training inputs.
+- [x] C1: Persistent worker cache, capacity/free-space limits, buffer/readahead
+  budgets, and disk-pressure/recreation tests. Writeback remains disabled.
+- [ ] C2: Authorized prefetch with bounded work, cancellation, and admin status;
+  preserve the isolation of JuiceFS controls.
+- [ ] C3: Measured freshness profiles for collaboration and immutable datasets.
+- [ ] C4: Client caching and explicit refresh/handoff controls, with identity,
+  content-version, reconnect, and revocation tests.
+- [ ] C5: Shared caching across workers when measurements justify its cost;
+  assess durable writeback as separate work.
 
 ## Milestone 2: Application and agent SDK
 

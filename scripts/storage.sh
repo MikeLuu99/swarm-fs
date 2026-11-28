@@ -50,6 +50,32 @@ case "${JUICEFS_CACHE_DIR%/}/" in
     "${JUICEFS_MOUNTPOINT%/}/"*) echo "keep the object cache outside the JuiceFS mount" >&2; exit 1 ;;
 esac
 
+# Small-worker defaults. The read cache is disposable; asynchronous writeback
+# remains disabled so the cache never becomes the only copy of committed data.
+: "${JUICEFS_CACHE_SIZE_MB:=1024}"
+: "${JUICEFS_CACHE_FREE_SPACE_RATIO:=0.2}"
+: "${JUICEFS_BUFFER_SIZE_MB:=64}"
+: "${JUICEFS_MAX_READAHEAD_MB:=8}"
+: "${JUICEFS_PREFETCH:=1}"
+for name in JUICEFS_CACHE_SIZE_MB JUICEFS_BUFFER_SIZE_MB JUICEFS_MAX_READAHEAD_MB JUICEFS_PREFETCH; do
+    value=${!name}
+    if [[ ! $value =~ ^(0|[1-9][0-9]{0,8})$ ]]; then
+        echo "$name must be a nonnegative decimal integer with at most 9 digits" >&2; exit 1
+    fi
+done
+if [[ $JUICEFS_BUFFER_SIZE_MB == 0 ]] || (( JUICEFS_MAX_READAHEAD_MB > JUICEFS_BUFFER_SIZE_MB || JUICEFS_PREFETCH > 64 )); then
+    echo 'Buffer must be positive, readahead must not exceed the buffer, and prefetch must be at most 64.' >&2; exit 1
+fi
+if [[ ! $JUICEFS_CACHE_FREE_SPACE_RATIO =~ ^0\.[0-9]{1,6}$ || $JUICEFS_CACHE_FREE_SPACE_RATIO =~ ^0\.0+$ ]]; then
+    echo 'JUICEFS_CACHE_FREE_SPACE_RATIO must be between 0 and 1, with up to six decimal places' >&2; exit 1
+fi
+case "$JUICEFS_CACHE_DIR/" in
+    /|//|*'/../'*|*'/./'*|*'//'*) echo 'Cache directory must be a clean absolute non-root path.' >&2; exit 1 ;;
+esac
+case "${JUICEFS_MOUNTPOINT%/}/" in
+    "${JUICEFS_CACHE_DIR%/}/"*) echo 'Keep the object cache separate from the JuiceFS mount.' >&2; exit 1 ;;
+esac
+
 help=$("$JUICEFS_BIN" mount --help)
 if [[ $help != *--no-internal* ]]; then
     echo "JuiceFS must support --no-internal; --hide-internal is insufficient" >&2
@@ -74,6 +100,10 @@ case "$action" in
         # Foreground process for a worker supervisor. R2 credentials and bucket
         # are loaded from the existing volume's metadata, not overridden here.
         exec "$JUICEFS_BIN" mount --no-internal --backup-meta 0 \
-            --cache-dir "$JUICEFS_CACHE_DIR" "$META_URL" "$JUICEFS_MOUNTPOINT"
+            --cache-dir "$JUICEFS_CACHE_DIR" --cache-size "${JUICEFS_CACHE_SIZE_MB}M" \
+            --free-space-ratio "$JUICEFS_CACHE_FREE_SPACE_RATIO" \
+            --buffer-size "${JUICEFS_BUFFER_SIZE_MB}M" --max-readahead "${JUICEFS_MAX_READAHEAD_MB}M" \
+            --prefetch "$JUICEFS_PREFETCH" --writeback=false --open-cache=0 \
+            "$META_URL" "$JUICEFS_MOUNTPOINT"
         ;;
 esac

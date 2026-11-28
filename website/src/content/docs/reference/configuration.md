@@ -10,7 +10,7 @@ All configuration is administrator-owned. Tasks and clients cannot supply roles,
 ```json title="config/gateway.example.json"
 {
   "Listen": "127.0.0.1:2222",
-  "HostKeyFile": "/etc/swarm-file-system/ssh_host_ed25519_key",
+  "HostKeyFile": "/etc/swarm-fs/ssh_host_ed25519_key",
   "WorkerExecutable": "/usr/local/bin/anton-fs",
   "MaxSessionSeconds": 3600,
   "MaxConnections": 64,
@@ -97,5 +97,12 @@ The helper reads the environment file only when you pass its absolute path. Keep
 | `JUICEFS_VOLUME` | Name for a fresh JuiceFS volume. |
 | `JUICEFS_MOUNTPOINT` | Worker mountpoint, e.g. `/srv/juicefs`. |
 | `JUICEFS_CACHE_DIR` | Cache directory outside the mount, e.g. `/var/cache/anton-fs`. |
+| `JUICEFS_CACHE_SIZE_MB` | Disk read-cache target in MiB; default `1024`. |
+| `JUICEFS_CACHE_FREE_SPACE_RATIO` | Minimum free-space fraction; default `0.2`. |
+| `JUICEFS_BUFFER_SIZE_MB` | JuiceFS shared read/write buffer in MiB; default `64`. |
+| `JUICEFS_MAX_READAHEAD_MB` | Maximum readahead per session in MiB; default `8`. |
+| `JUICEFS_PREFETCH` | Concurrent block prefetch, 0–64; default `1`. |
 
-Changing `.env` does not migrate an existing volume or replace the bucket configuration stored in its metadata. See the [storage guide](/swarm-file-system/admin/storage/) for `check`, `format-new`, and `mount`.
+Changing `.env` does not migrate an existing volume or replace the bucket configuration stored in its metadata. See the [storage guide](/swarm-fs/admin/storage/) for `check`, `format-new`, and `mount`.
+
+See [caching](/swarm-fs/reference/caching/) for persistence, validation, and resource limits.

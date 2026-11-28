@@ -13,7 +13,7 @@ The same Go client supports Linux and macOS. It connects to the gateway over SSH
 | Volume label | Normal mounted directory | `anton` in Finder |
 | Unmount implementation | `fusermount3 -u` | `/sbin/umount` |
 
-Follow the [Linux client](/swarm-file-system/developers/linux/) or [macOS client](/swarm-file-system/developers/macos/) guide for installation and platform-specific steps. For local hosting, first start the [Docker / OrbStack worker](/swarm-file-system/admin/local-docker/).
+Follow the [Linux client](/swarm-fs/developers/linux/) or [macOS client](/swarm-fs/developers/macos/) guide for installation and platform-specific steps. For local hosting, first start the [Docker / OrbStack worker](/swarm-fs/admin/local-docker/).
 
 ## Shared setup: CLI, identity, and login
 
@@ -31,17 +31,17 @@ ssh-keygen -t ed25519 -f "$HOME/.ssh/anton-fs"
 
 If that key has a passphrase, first load it with `ssh-add "$HOME/.ssh/anton-fs"`. Connections use batch mode. They do not prompt for passwords or passphrases.
 
-`login` verifies the pinned host key before it saves a mode-0600 profile. The profile holds the endpoint, username, host public key, and private-key **path**. The default file is `swarm-file-system/client.json` under the OS user-configuration directory. For another identity, use `-profile /absolute/path/client.json` on `login`, `projects`, and `mount`. Place it before positional arguments. Never get the host key by trusting the first network connection blindly.
+`login` verifies the pinned host key before it saves a mode-0600 profile. The profile holds the endpoint, username, host public key, and private-key **path**. The default file is `anton-fs/client.json` under the OS user-configuration directory. For another identity, use `-profile /absolute/path/client.json` on `login`, `projects`, and `mount`. Place it before positional arguments. Never get the host key by trusting the first network connection blindly.
 
 ```sh
-bin/anton-fs login -server fs.company.com:2222 -user alice \
+bin/swarm-fs login -server fs.company.com:2222 -user alice \
   -identity "$HOME/.ssh/anton-fs" -host-key ./anton-fs-host-key.pub
-bin/anton-fs projects
+bin/swarm-fs projects
 mkdir -p "$HOME/acme"
 # Linux:
-bin/anton-fs mount acme "$HOME/acme"
+bin/swarm-fs mount acme "$HOME/acme"
 # macOS with FSKit (use this instead):
-bin/anton-fs mount -backend fskit acme "$HOME/acme"
+bin/swarm-fs mount -backend fskit acme "$HOME/acme"
 ```
 
 Leave the mount command running. In another terminal, read and write files inside a granted directory:
@@ -49,7 +49,7 @@ Leave the mount command running. In another terminal, read and write files insid
 ```sh
 ls "$HOME/acme"
 ls "$HOME/acme/frontend"
-printf 'Hello from swarm-file-system\n' > "$HOME/acme/frontend/hello.txt"
+printf 'Hello from swarm-fs\n' > "$HOME/acme/frontend/hello.txt"
 cat "$HOME/acme/frontend/hello.txt"
 ```
 
@@ -57,7 +57,7 @@ To unmount, first leave the mounted directory. Close open files. Then run:
 
 ```sh
 cd ~
-/absolute/path/to/swarm-file-system/bin/anton-fs unmount "$HOME/acme"
+/absolute/path/to/swarm-fs/bin/swarm-fs unmount "$HOME/acme"
 ```
 
 Ctrl-C in the foreground command also attempts a clean unmount. The client reports failed unmounts. Never delete the mountpoint to unmount it.
@@ -68,7 +68,7 @@ The mountpoint must be an empty real directory. The export strips `/project`. `/
 
 **The mounted root is read-only.** Create files and directories inside a writable grant, such as `frontend/`. The export hides a denied directory. Mounting does not expand the permissions that the admin assigned.
 
-For the full troubleshooting table, revocation behavior, and filesystem limitations, see [Revocation and troubleshooting](/swarm-file-system/developers/troubleshooting/).
+For the full troubleshooting table, revocation behavior, and filesystem limitations, see [Revocation and troubleshooting](/swarm-fs/developers/troubleshooting/).
 
 ## SFTP without FUSE
 
@@ -78,4 +78,4 @@ If you only need file transfers, SFTP needs no FUSE driver on either platform:
 sftp -P 2222 -i "$HOME/.ssh/anton-fs" alice+acme@fs.company.com
 ```
 
-Use a trusted, pinned host key for this connection too. The swarm-file-system CLI handles host-key pinning. Direct SFTP uses OpenSSH's known-hosts configuration.
+Use a trusted, pinned host key for this connection too. The swarm-fs CLI handles host-key pinning. Direct SFTP uses OpenSSH's known-hosts configuration.

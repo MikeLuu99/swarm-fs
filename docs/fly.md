@@ -2,7 +2,7 @@
 
 This deploys the SSH/SFTP gateway and its Linux sandbox worker. PostgreSQL and
 R2 remain external services. Developers connect to port **2222** with the
-swarm-file-system CLI or SFTP. This deployment does not expose the separate
+swarm-fs CLI or SFTP. This deployment does not expose the separate
 local admin dashboard over HTTP.
 
 **Compatibility status:** We tested the hosted image in a privileged Linux
@@ -138,13 +138,13 @@ keep their own approved SSH private keys locally:
 
 ```sh
 make build
-bin/swarm-file-system login \
+bin/swarm-fs login \
   -server YOUR_APP.fly.dev:2222 \
   -user alice \
   -identity ~/.ssh/id_ed25519 \
   -host-key /path/from/admin/host_key.pub
-bin/swarm-file-system projects
-bin/swarm-file-system mount acme ~/anton-workspace
+bin/swarm-fs projects
+bin/swarm-fs mount acme ~/anton-workspace
 ```
 
 Use the actual project name and a local empty mountpoint. macOS mounts still

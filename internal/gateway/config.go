@@ -29,8 +29,8 @@ import (
 	"regexp"
 	"strings"
 
-	"anton-fs/internal/board"
-	"anton-fs/pkg/sandbox"
+	"github.com/MikeLuu99/swarm-fs/internal/board"
+	"github.com/MikeLuu99/swarm-fs/pkg/sandbox"
 
 	"golang.org/x/crypto/ssh"
 )

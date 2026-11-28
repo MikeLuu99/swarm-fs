@@ -34,8 +34,8 @@ import (
 	"strings"
 	"time"
 
-	"anton-fs/internal/board"
-	"anton-fs/internal/gateway"
+	"github.com/MikeLuu99/swarm-fs/internal/board"
+	"github.com/MikeLuu99/swarm-fs/internal/gateway"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"

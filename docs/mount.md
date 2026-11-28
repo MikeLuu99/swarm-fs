@@ -1,14 +1,14 @@
 # Mount an authorized project locally
 
-anton-fs exposes a project through an authenticated SSH/SFTP gateway. The Linux
+swarm-fs exposes a project through an authenticated SSH/SFTP gateway. The Linux
 worker mounts JuiceFS, resolves the user's roles, and starts an SFTP worker inside
 a Bubblewrap sandbox. SSHFS makes that view available as a local directory.
 PostgreSQL credentials and R2 keys stay on the worker.
 
 This prototype uses administrator-approved SSH public keys. Browser SSO, an admin
 web interface, and automatic client installation are future work. Developers
-need the anton-fs binary, OpenSSH, SSHFS, and their platform's FUSE support.
-When you run from a source checkout, use `bin/swarm-file-system` in place of
+need the swarm-fs binary, OpenSSH, SSHFS, and their platform's FUSE support.
+When you run from a source checkout, use `bin/swarm-fs` in place of
 `anton-fs`, or install the built binary on your PATH.
 
 ## Administrator: prepare the gateway
@@ -63,7 +63,7 @@ start the gateway as the trusted controller account:
 
 ```sh
 make build
-bin/swarm-file-system serve -config "$HOME/.config/anton-fs-server/gateway.json"
+bin/swarm-fs serve -config "$HOME/.config/anton-fs-server/gateway.json"
 ```
 
 The service speaks SSH, not HTTP. It accepts only project discovery and SFTP.
@@ -143,11 +143,11 @@ container also requires that container to have FUSE device/mount permissions.
 Authenticate, list projects, and mount as your normal user:
 
 ```sh
-bin/swarm-file-system login -server fs.company.com:2222 -user alice \
+bin/swarm-fs login -server fs.company.com:2222 -user alice \
   -identity "$HOME/.ssh/anton-fs" -host-key ./anton-fs-host-key.pub
-bin/swarm-file-system projects
+bin/swarm-fs projects
 mkdir -p "$HOME/acme"
-bin/swarm-file-system mount acme "$HOME/acme"
+bin/swarm-fs mount acme "$HOME/acme"
 ```
 
 Leave the command running. From another terminal, use a granted directory:
@@ -161,7 +161,7 @@ To unmount, first leave the mounted directory and close open files, then run:
 
 ```sh
 cd ~
-/absolute/path/to/anton-fs/bin/anton-fs unmount "$HOME/acme"
+/absolute/path/to/swarm-fs/bin/swarm-fs unmount "$HOME/acme"
 ```
 
 Linux uses the platform default backend. Do not pass `-backend fskit`.
@@ -195,11 +195,11 @@ Recovery Mode or a lower startup security setting. See
 Authenticate, list projects, and mount as your normal user, without `sudo`:
 
 ```sh
-bin/swarm-file-system login -server fs.company.com:2222 -user alice \
+bin/swarm-fs login -server fs.company.com:2222 -user alice \
   -identity "$HOME/.ssh/anton-fs" -host-key ./anton-fs-host-key.pub
-bin/swarm-file-system projects
+bin/swarm-fs projects
 mkdir -p "$HOME/acme"
-bin/swarm-file-system mount -backend fskit acme "$HOME/acme"
+bin/swarm-fs mount -backend fskit acme "$HOME/acme"
 ```
 
 Leave the command running. Finder names the volume **anton**. Its path remains
@@ -208,7 +208,7 @@ To unmount, leave the directory and close open files, then run:
 
 ```sh
 cd ~
-/absolute/path/to/anton-fs/bin/anton-fs unmount "$HOME/acme"
+/absolute/path/to/swarm-fs/bin/swarm-fs unmount "$HOME/acme"
 ```
 
 Omitting `-backend fskit` uses SSHFS's platform default, which can trigger
@@ -256,7 +256,7 @@ If you only need file transfers, SFTP requires no FUSE driver on either platform
 sftp -P 2222 -i "$HOME/.ssh/anton-fs" alice+acme@fs.company.com
 ```
 
-Use a trusted, pinned host key for this connection too. The anton-fs CLI already
+Use a trusted, pinned host key for this connection too. The swarm-fs CLI already
 handles host-key pinning. Direct SFTP uses OpenSSH's known-hosts configuration.
 
 ## Revocation and connection lifecycle

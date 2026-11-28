@@ -65,4 +65,4 @@ In this exercise the **gateway's filesystem workers** run inside Bubblewrap/cgro
 
 Live board storage stays on the worker's local disk, even though agent checkpoints and project artifacts persist on JuiceFS. The Hello article's use of application SQLite files does not establish safe cross-host WAL operation for this board.
 
-See the [recorded development exercise](/swarm-file-system/agents/validation/) for the latest actual outcome, including its early halt.
+See the [recorded development exercise](/swarm-fs/agents/validation/) for the latest actual outcome, including its early halt.

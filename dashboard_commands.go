@@ -27,9 +27,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"anton-fs/internal/admin"
-	"anton-fs/internal/board"
-	"anton-fs/internal/localhost"
+	"github.com/MikeLuu99/swarm-fs/internal/admin"
+	"github.com/MikeLuu99/swarm-fs/internal/board"
+	"github.com/MikeLuu99/swarm-fs/internal/localhost"
 )
 
 func dashboardCommand(ctx context.Context, args []string) error {
@@ -46,7 +46,7 @@ func dashboardCommand(ctx context.Context, args []string) error {
 		return err
 	}
 	if f.NArg() != 0 {
-		return fmt.Errorf("usage: swarm-file-system dashboard [--state-dir DIR] [--listen 127.0.0.1:8787] [--assets PATH]")
+		return fmt.Errorf("usage: swarm-fs dashboard [--state-dir DIR] [--listen 127.0.0.1:8787] [--assets PATH]")
 	}
 	host, _, err := net.SplitHostPort(*listen)
 	if err != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
@@ -77,7 +77,7 @@ func dashboardCommand(ctx context.Context, args []string) error {
 		return err
 	}
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
-	if _, err := fmt.Fprintf(os.Stdout, "Swarm dashboard: http://%s\nLocal admin access code: %s\nKeep this terminal open. Enter the code in the dashboard; do not share it.\n", o.Address, handler.LoginCode()); err != nil {
+	if _, err := fmt.Fprintf(os.Stdout, "swarm-fs dashboard: http://%s\nLocal admin access code: %s\nKeep this terminal open. Enter the code in the dashboard; do not share it.\n", o.Address, handler.LoginCode()); err != nil {
 		return err
 	}
 

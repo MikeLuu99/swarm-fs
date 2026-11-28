@@ -12,16 +12,16 @@ make build
 make test
 make vet
 make lint
-bin/swarm-file-system help
+bin/swarm-fs help
 ```
 
-The primary executable is `bin/swarm-file-system`. `bin/anton` and `bin/anton-fs` remain compatible aliases. Existing configuration and worker paths retain their legacy names. Unit tests run on macOS and Linux. To run sandboxed tasks, you need Linux with Bubblewrap, namespaces, and delegated cgroup v2 controllers.
+The primary executable is `bin/swarm-fs`. `bin/swarm-file-system`, `bin/anton`, and `bin/anton-fs` remain compatible aliases. Existing configuration and worker paths retain their legacy names. Unit tests run on macOS and Linux. To run sandboxed tasks, you need Linux with Bubblewrap, namespaces, and delegated cgroup v2 controllers.
 
 ## Make targets
 
 | Target | Action |
 | --- | --- |
-| `make build` | Build `bin/swarm-file-system` and its compatibility aliases. |
+| `make build` | Build `bin/swarm-fs` and its compatibility aliases. |
 | `make test` | Run `go test -race ./...`. |
 | `make vet` | Run `go vet ./...`. |
 | `make fmt` | Run `go fmt ./...`. |
@@ -37,7 +37,7 @@ The primary executable is `bin/swarm-file-system`. `bin/anton` and `bin/anton-fs
 | `make dashboard-check` | Run Astro/TypeScript checks for the dashboard. |
 
 The dashboard is a separate application from this public documentation site.
-See [dashboard setup](/swarm-file-system/admin/dashboard/) for sign-in,
+See [dashboard setup](/swarm-fs/admin/dashboard/) for sign-in,
 permission changes, and the one-time upgrade for older local workers.
 
 ```sh
@@ -66,7 +66,7 @@ Use `make lint-fmt` to fix import and formatting issues, then rerun `make lint`.
 
 ## GitHub Actions and releases
 
-[The CI workflow](https://github.com/MikeLuu99/swarm-file-system/blob/main/.github/workflows/ci.yml)
+[The CI workflow](https://github.com/MikeLuu99/swarm-fs/blob/main/.github/workflows/ci.yml)
 runs on pull requests, pushes to `main`, version tags, and manual dispatch. It checks:
 
 - Lint, race tests, vet, builds, and deployment-script checks on Linux and macOS.
@@ -96,12 +96,12 @@ bash scripts/package-release.sh v0.1.0
 
 Packages are written to `bin/releases/v0.1.0/`. Existing output directories are
 refused to avoid replacing a release's assets. Extract the appropriate archive,
-change into its directory, and run `./swarm-file-system help`. Native clients
+change into its directory, and run `./swarm-fs help`. Native clients
 still require SSHFS/FUSE for mounts. These prototype binaries are unsigned.
 
 The gateway continues to run locally under Docker/OrbStack. Website publishing
 keeps the existing `gh-pages` deployment script described in
-[the website README](https://github.com/MikeLuu99/swarm-file-system/blob/main/website/README.md).
+[the website README](https://github.com/MikeLuu99/swarm-fs/blob/main/website/README.md).
 
 ## Disposable Linux integration test
 
@@ -111,7 +111,7 @@ keeps the existing `gh-pages` deployment script described in
 make test-linux
 ```
 
-On macOS, the test runs in a Linux Docker VM. It covers filesystem operations, two-user permissions, SSHFS mounts, Git commits, revocation, cancellation, and cgroup cleanup. It needs a privileged container on a disposable Docker VM or a dedicated worker.
+On macOS, the test runs in a Linux Docker VM. It also verifies read-cache reuse across two containers, cache-loss recovery, and low-free-space reads. It covers filesystem operations, two-user permissions, SSHFS mounts, Git commits, revocation, cancellation, and cgroup cleanup. It needs a privileged container on a disposable Docker VM or a dedicated worker.
 
 <Aside type="note" title="No cloud writes">
 	The test loads no `.env` and makes no writes to Neon or R2. It uses SQLite

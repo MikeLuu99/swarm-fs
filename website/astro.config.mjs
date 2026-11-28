@@ -4,19 +4,19 @@ import starlight from '@astrojs/starlight';
 
 export default defineConfig({
 	site: 'https://mikeluu99.github.io',
-	base: '/swarm-file-system',
+	base: '/swarm-fs',
 	integrations: [
 		starlight({
-			title: 'swarm-file-system',
+			title: 'swarm-fs',
 			description: 'An RBAC filesystem for teams and AI agents, built on JuiceFS.',
 			editLink: {
-				baseUrl: 'https://github.com/MikeLuu99/swarm-file-system/edit/main/website/',
+				baseUrl: 'https://github.com/MikeLuu99/swarm-fs/edit/main/website/',
 			},
 			components: {
 				ThemeProvider: './src/components/ThemeProvider.astro',
 			},
 			social: [
-				{ icon: 'github', label: 'GitHub', href: 'https://github.com/MikeLuu99/swarm-file-system' },
+				{ icon: 'github', label: 'GitHub', href: 'https://github.com/MikeLuu99/swarm-fs' },
 			],
 			sidebar: [
 				{ label: 'Home', link: '/' },

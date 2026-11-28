@@ -32,9 +32,9 @@ import (
 	"testing"
 	"time"
 
-	"anton-fs/internal/gateway"
-	"anton-fs/internal/mountclient"
-	"anton-fs/pkg/sandbox"
+	"github.com/MikeLuu99/swarm-fs/internal/gateway"
+	"github.com/MikeLuu99/swarm-fs/internal/mountclient"
+	"github.com/MikeLuu99/swarm-fs/pkg/sandbox"
 
 	"golang.org/x/crypto/ssh"
 )

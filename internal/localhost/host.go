@@ -32,11 +32,13 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 
-	"anton-fs/internal/board"
-	"anton-fs/internal/gateway"
-	"anton-fs/pkg/sandbox"
+	"github.com/MikeLuu99/swarm-fs/internal/board"
+	"github.com/MikeLuu99/swarm-fs/internal/gateway"
+	"github.com/MikeLuu99/swarm-fs/pkg/sandbox"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -50,8 +52,9 @@ type Options struct {
 }
 
 type Config struct {
-	Port           int
-	BoardNamespace string
+	Port            int
+	BoardNamespace  string
+	PersistentCache bool `json:",omitempty"`
 }
 
 func DefaultDir() (string, error) {
@@ -129,7 +132,7 @@ func Init(ctx context.Context, o Options) error {
 	if err != nil {
 		return err
 	}
-	localJSON, err := json.Marshal(Config{Port: o.Port, BoardNamespace: o.boardNamespace})
+	localJSON, err := json.Marshal(Config{Port: o.Port, BoardNamespace: o.boardNamespace, PersistentCache: true})
 	if err != nil {
 		return err
 	}
@@ -167,7 +170,7 @@ func Load(dir string) (Config, error) {
 	var cfg Config
 	data, err := os.ReadFile(filepath.Join(dir, "host.json"))
 	if err != nil {
-		return cfg, fmt.Errorf("local host is not configured; run swarm-file-system host init first")
+		return cfg, fmt.Errorf("local host is not configured; run swarm-fs host init first")
 	}
 	if json.Unmarshal(data, &cfg) != nil || cfg.Port < 1 || cfg.Port > 65535 {
 		return cfg, fmt.Errorf("invalid local host configuration")
@@ -200,6 +203,15 @@ func Run(ctx context.Context, dir, action string, build, follow bool, stdout, st
 		if err := enableBoardStorage(dir); err != nil {
 			return err
 		}
+		host, err := Load(dir)
+		if err != nil {
+			return err
+		}
+		if host.PersistentCache {
+			if err := enableCacheStorage(ctx, dir, host.BoardNamespace); err != nil {
+				return err
+			}
+		}
 		args = append(args, "up", "--detach", "--wait", "--wait-timeout", "180")
 		if build {
 			args = append(args, "--build")
@@ -220,7 +232,7 @@ func Run(ctx context.Context, dir, action string, build, follow bool, stdout, st
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("docker compose %s failed; check Docker/OrbStack and swarm-file-system host logs: %w", action, err)
+		return fmt.Errorf("docker compose %s failed; check Docker/OrbStack and swarm-fs host logs: %w", action, err)
 	}
 	return nil
 }
@@ -431,7 +443,7 @@ mv -f "$policy" /run/anton-fs/gateway.json`
 	cmd := exec.CommandContext(ctx, "docker", append(base, "exec", "-T", "gateway", "bash", "-ec", script)...)
 	cmd.Stdin = strings.NewReader(string(data))
 	if err := cmd.Run(); err != nil {
-		return false, fmt.Errorf("cannot confirm persistent policy delivery; run swarm-file-system host up to upgrade the local worker")
+		return false, fmt.Errorf("cannot confirm persistent policy delivery; run swarm-fs host up to upgrade the local worker")
 	}
 	return true, nil
 }
@@ -483,7 +495,7 @@ func loadEnvironment(ctx context.Context, file string) (map[string]string, error
 	for _, entry := range os.Environ() {
 		name, _, _ := strings.Cut(entry, "=")
 		setting := false
-		for _, key := range storageKeys {
+		for _, key := range append(append([]string{}, storageKeys...), cacheKeys...) {
 			setting = setting || name == key
 		}
 		if !setting {
@@ -525,11 +537,18 @@ func storageConfig(settings map[string]string) (string, string, error) {
 	if !path.IsAbs(mount) || path.Clean(mount) != mount || mount == "/" {
 		return "", "", fmt.Errorf("JUICEFS_MOUNTPOINT must be a clean absolute non-root path")
 	}
+	cache, err := cacheSettings(settings)
+	if err != nil {
+		return "", "", err
+	}
 	var storage strings.Builder
 	for _, key := range storageKeys {
 		if key != "JUICEFS_MOUNTPOINT" {
 			fmt.Fprintf(&storage, "%s='%s'\n", key, strings.ReplaceAll(settings[key], "'", "'\"'\"'"))
 		}
+	}
+	for _, key := range cacheKeys {
+		fmt.Fprintf(&storage, "%s='%s'\n", key, cache[key])
 	}
 	storage.WriteString("JUICEFS_BIN=/usr/local/bin/juicefs\nJUICEFS_MOUNTPOINT=/srv/juicefs\nJUICEFS_CACHE_DIR=/var/cache/anton-fs\n")
 	return storage.String(), mount, nil
@@ -593,7 +612,7 @@ func composeConfig(dir string, o Options) ([]byte, error) {
 		"command":     []string{},
 		"healthcheck": map[string]any{"test": []string{"CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/2222"}, "interval": "15s", "timeout": "5s", "retries": 3, "start_period": "150s"},
 	}
-	service["volumes"] = append(service["volumes"].([]map[string]any), map[string]any{"type": "volume", "source": "board_data", "target": "/var/lib/swarm-boards"})
+	service["volumes"] = append(service["volumes"].([]map[string]any), map[string]any{"type": "volume", "source": "board_data", "target": "/var/lib/swarm-boards"}, map[string]any{"type": "volume", "source": "read_cache", "target": "/var/cache/anton-fs"})
 	if o.Source != "" {
 		service["build"] = map[string]any{"context": o.Source, "dockerfile": "deploy/Dockerfile.worker", "target": "hosted"}
 	}
@@ -601,7 +620,7 @@ func composeConfig(dir string, o Options) ([]byte, error) {
 	for name, file := range map[string]string{"storage_config": "storage.secret", "gateway_config": "gateway.secret", "ssh_host_key": "host_key.secret"} {
 		secrets[name] = map[string]string{"file": filepath.Join(dir, file)}
 	}
-	data, err := json.MarshalIndent(map[string]any{"name": "anton-fs-local", "services": map[string]any{"gateway": service}, "secrets": secrets, "volumes": map[string]any{"board_data": map[string]any{"name": "swarm-board-" + o.boardNamespace}}}, "", "  ")
+	data, err := json.MarshalIndent(map[string]any{"name": "anton-fs-local", "services": map[string]any{"gateway": service}, "secrets": secrets, "volumes": map[string]any{"board_data": map[string]any{"name": "swarm-board-" + o.boardNamespace}, "read_cache": map[string]any{"name": "swarm-cache-" + o.boardNamespace}}}, "", "  ")
 	// Compose interpolates dollars even in JSON. Paths and image names are
 	// administrator-supplied literals, not references to environment variables.
 	return []byte(strings.ReplaceAll(string(data), "$", "$$")), err
@@ -629,7 +648,7 @@ func Board(ctx context.Context, dir string, input board.AdminRequest) (board.Res
 	cmd.Stdin = strings.NewReader(string(data))
 	output, err := cmd.Output()
 	if err != nil {
-		return board.Response{}, fmt.Errorf("message board unavailable; start or upgrade the local worker with swarm-file-system host up")
+		return board.Response{}, fmt.Errorf("message board unavailable; start or upgrade the local worker with swarm-fs host up")
 	}
 	var response board.Response
 	if err := json.Unmarshal(output, &response); err != nil {
@@ -639,4 +658,107 @@ func Board(ctx context.Context, dir string, input board.AdminRequest) (board.Res
 		return response, fmt.Errorf("%s", response.Error)
 	}
 	return response, nil
+}
+
+var cacheKeys = []string{"JUICEFS_CACHE_SIZE_MB", "JUICEFS_CACHE_FREE_SPACE_RATIO", "JUICEFS_BUFFER_SIZE_MB", "JUICEFS_MAX_READAHEAD_MB", "JUICEFS_PREFETCH"}
+
+func cacheSettings(settings map[string]string) (map[string]string, error) {
+	defaults := []string{"1024", "0.2", "64", "8", "1"}
+	result := make(map[string]string)
+	integer := regexp.MustCompile(`^(0|[1-9][0-9]{0,8})$`)
+	ratio := regexp.MustCompile(`^0\.[0-9]{1,6}$`)
+	for i, key := range cacheKeys {
+		value := settings[key]
+		if value == "" {
+			value = defaults[i]
+		}
+		if i == 1 {
+			n, err := strconv.ParseFloat(value, 64)
+			if !ratio.MatchString(value) || err != nil || n <= 0 || n >= 1 {
+				return nil, fmt.Errorf("%s must be between 0 and 1, with up to six decimal places", key)
+			}
+		} else if !integer.MatchString(value) {
+			return nil, fmt.Errorf("%s must be a nonnegative decimal integer with at most 9 digits", key)
+		}
+		result[key] = value
+	}
+	buffer, _ := strconv.ParseInt(result["JUICEFS_BUFFER_SIZE_MB"], 10, 64)
+	readahead, _ := strconv.ParseInt(result["JUICEFS_MAX_READAHEAD_MB"], 10, 64)
+	prefetch, _ := strconv.ParseInt(result["JUICEFS_PREFETCH"], 10, 64)
+	if buffer == 0 || readahead > buffer || prefetch > 64 {
+		return nil, fmt.Errorf("buffer must be positive, readahead must not exceed the buffer, and prefetch must be at most 64")
+	}
+	return result, nil
+}
+
+// EnableCache opts an existing deployment into persistent read-cache storage.
+// The next explicit host up applies it; neither cloud storage nor cache data is moved.
+func EnableCache(dir string) error {
+	cfg, err := Load(dir)
+	if err != nil {
+		return err
+	}
+	cfg.PersistentCache = true
+	return writePrivateJSON(filepath.Join(dir, "host.json"), cfg)
+}
+
+func enableCacheStorage(ctx context.Context, dir, namespace string) error {
+	if namespace == "" {
+		return fmt.Errorf("cache requires this deployment's stable namespace")
+	}
+	settings, err := loadEnvironment(ctx, filepath.Join(dir, "storage.secret"))
+	if err != nil {
+		return err
+	}
+	if settings["JUICEFS_CACHE_DIR"] != "/var/cache/anton-fs" {
+		return fmt.Errorf("custom cache directory cannot be replaced automatically")
+	}
+	if _, err := cacheSettings(settings); err != nil {
+		return err
+	}
+	file := filepath.Join(dir, "compose.json")
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return err
+	}
+	services, _ := doc["services"].(map[string]any)
+	service, _ := services["gateway"].(map[string]any)
+	if service == nil {
+		return fmt.Errorf("missing local gateway service")
+	}
+	volumes, _ := service["volumes"].([]any)
+	found := false
+	for _, value := range volumes {
+		m, _ := value.(map[string]any)
+		if m["target"] == "/var/cache/anton-fs" {
+			if m["type"] != "volume" || m["source"] != "read_cache" || m["read_only"] == true {
+				return fmt.Errorf("custom cache mount cannot be replaced automatically")
+			}
+			found = true
+		}
+	}
+	definitions, _ := doc["volumes"].(map[string]any)
+	if definitions == nil {
+		definitions = map[string]any{}
+	}
+	expected := "swarm-cache-" + namespace
+	if value, exists := definitions["read_cache"]; exists {
+		d, ok := value.(map[string]any)
+		if !ok || d["name"] != expected {
+			return fmt.Errorf("cache volume namespace mismatch; refusing to replace existing storage")
+		}
+	}
+	if found && definitions["read_cache"] != nil {
+		return nil
+	}
+	if !found {
+		service["volumes"] = append(volumes, map[string]any{"type": "volume", "source": "read_cache", "target": "/var/cache/anton-fs"})
+	}
+	definitions["read_cache"] = map[string]any{"name": expected}
+	doc["volumes"] = definitions
+	return writePrivateJSON(file, doc)
 }

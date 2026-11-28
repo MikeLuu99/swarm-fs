@@ -3,7 +3,7 @@ title: Deploy to Fly.io
 description: Deploy the SSH/SFTP gateway and sandbox worker from a GitHub connection.
 ---
 
-This procedure deploys the SSH/SFTP gateway and its Linux sandbox worker. PostgreSQL and R2 remain external services. Developers connect to port **2222** with the swarm-file-system CLI or SFTP. This deployment does not expose the separate [local admin dashboard](/swarm-file-system/admin/dashboard/) over HTTP.
+This procedure deploys the SSH/SFTP gateway and its Linux sandbox worker. PostgreSQL and R2 remain external services. Developers connect to port **2222** with the swarm-fs CLI or SFTP. This deployment does not expose the separate [local admin dashboard](/swarm-fs/admin/dashboard/) over HTTP.
 
 :::caution[Compatibility status]
 Tests check the hosted image in a privileged Linux container. They read existing PostgreSQL/R2 files. They deny out-of-role operations. No test covers a real Fly Machine. At startup, the worker checks the Machine's capabilities before it connects to cloud storage or serves users.
@@ -13,9 +13,9 @@ Fly's guest cgroup configuration must expose writable **cgroup v2** with `cpu`, 
 
 ## 1. Prepare storage and identities
 
-Use an **existing, initialized** PostgreSQL/R2 JuiceFS volume. If you have not initialized a volume, see the [storage setup](/swarm-file-system/admin/storage/). Deployment never formats or migrates the cloud volume. Deployment never substitutes demo storage.
+Use an **existing, initialized** PostgreSQL/R2 JuiceFS volume. If you have not initialized a volume, see the [storage setup](/swarm-fs/admin/storage/). Deployment never formats or migrates the cloud volume. Deployment never substitutes demo storage.
 
-Prepare a gateway JSON from [the example](https://github.com/MikeLuu99/swarm-file-system/blob/main/config/gateway.example.json):
+Prepare a gateway JSON from [the example](https://github.com/MikeLuu99/swarm-fs/blob/main/config/gateway.example.json):
 
 - Replace each user's placeholder with that user's SSH **public** key.
 - Assign project memberships and directory roles.
@@ -52,9 +52,9 @@ If the output directory already exists, the script refuses to replace it. For an
 
    | Fly app secret | Decoded file on the Machine |
    | --- | --- |
-   | `ANTONFS_STORAGE_ENV` | `/run/swarm-file-system/storage.env` |
-   | `ANTONFS_GATEWAY_CONFIG` | `/run/swarm-file-system/gateway.json` |
-   | `ANTONFS_SSH_HOST_KEY` | `/run/swarm-file-system/host_key` |
+   | `ANTONFS_STORAGE_ENV` | `/run/swarm-fs/storage.env` |
+   | `ANTONFS_GATEWAY_CONFIG` | `/run/swarm-fs/gateway.json` |
+   | `ANTONFS_SSH_HOST_KEY` | `/run/swarm-fs/host_key` |
 
 5. Deploy or redeploy after saving all three secrets. If launch starts before the secrets can be entered, the first attempt fails closed. Add the secrets and redeploy. Enable deploy-on-push if desired.
 6. Check Machines/scale. Keep **one** running Machine for this prototype. `min_machines_running` does not cap the Machine count. Fly may initially create more than one Machine. Autostop is disabled to preserve active mount sessions.
@@ -67,12 +67,12 @@ Logs must report:
 
 ```text
 Worker preflight passed: FUSE, Bubblewrap, cgroup v2, clone3, and cleanup.
-swarm-file-system gateway listening on [::]:2222
+swarm-fs gateway listening on [::]:2222
 ```
 
 Before it serves users, the worker probes a disposable **local** SQLite/file-backed FUSE volume. It runs a sandbox with actual resource controls, then unmounts the probe. It mounts the existing PostgreSQL/R2 volume with `--no-internal`. The gateway starts only after that mount is ready. If either required process stops, the worker stops.
 
-Cloud mount logs stay in `/run/swarm-file-system/juicefs.log` on the Machine. Do not paste those logs publicly.
+Cloud mount logs stay in `/run/swarm-fs/juicefs.log` on the Machine. Do not paste those logs publicly.
 
 For IPv4 clients, allocate a **dedicated IPv4** address for the app in Fly's networking/IP settings. Raw SSH cannot use Fly's shared IPv4 HTTP/TLS routing. Keep the port's handlers empty. If you add HTTP, TLS termination, or PROXY protocol, this SSH server stops working. Dedicated IPv4 and the running Machine incur Fly charges.
 
@@ -84,16 +84,16 @@ Through a trusted channel, give each approved user the username, project name, a
 
 ```sh
 make build
-bin/anton-fs login \
+bin/swarm-fs login \
   -server YOUR_APP.fly.dev:2222 \
   -user alice \
   -identity ~/.ssh/id_ed25519 \
   -host-key /path/from/admin/host_key.pub
-bin/anton-fs projects
-bin/anton-fs mount acme ~/anton-workspace
+bin/swarm-fs projects
+bin/swarm-fs mount acme ~/anton-workspace
 ```
 
-Use the actual project name and a local empty mountpoint. macOS mounts still require macFUSE and SSHFS. [Client setup and plain SFTP](/swarm-file-system/developers/mount/) cover both. Clients never need the PostgreSQL or R2 credentials. Before you onboard more users, verify an allowed operation and a denied operation.
+Use the actual project name and a local empty mountpoint. macOS mounts still require macFUSE and SSHFS. [Client setup and plain SFTP](/swarm-fs/developers/mount/) cover both. Clients never need the PostgreSQL or R2 credentials. Before you onboard more users, verify an allowed operation and a denied operation.
 
 ## Updates and local checks
 

@@ -76,7 +76,7 @@ make worker-check
 
 `worker-check` mounts the root `.env` read-only. It runs the check in the container. The container has `/usr/local/bin/juicefs` installed. This also works from macOS with a Linux Docker VM.
 
-The worker image includes swarm-file-system, Bubblewrap, and FUSE tools. Its default check requests no special privileges. It performs no remote writes.
+The worker image includes swarm-fs, Bubblewrap, and FUSE tools. Its default check requests no special privileges. It performs no remote writes.
 
 `check` validates local settings. It verifies that the executable advertises `--no-internal`. It does not connect to PostgreSQL or R2. It does not initialize a volume or prove cloud connectivity. The binary must include both `postgres` and `s3`. A minimal build compiled with `nopg` is unsuitable.
 
@@ -102,8 +102,8 @@ The mount always includes `--no-internal --backup-meta 0` and an external cache 
 
 ## Prepare the sandbox and gateway
 
-1. Follow the [worker provisioning guide](/swarm-file-system/agents/sandbox/#worker-requirements) to prepare the runtime and delegated cgroup parent.
-2. Follow the [gateway setup guide](/swarm-file-system/admin/gateway/) to generate a host key and copy the example configuration.
+1. Follow the [worker provisioning guide](/swarm-fs/agents/sandbox/#worker-requirements) to prepare the runtime and delegated cgroup parent.
+2. Follow the [gateway setup guide](/swarm-fs/admin/gateway/) to generate a host key and copy the example configuration.
 3. Create the source directories as the controller user. Use the example layout:
 
    | Purpose | Path |
@@ -126,7 +126,7 @@ Grant subdirectories. Never grant the JuiceFS volume root. Keep grant roots and 
 | `format-new` with a real cloud configuration | JuiceFS initialization in the selected database and bucket |
 | File writes through a gateway serving the real cloud mount | Metadata in PostgreSQL. File data in JuiceFS objects in R2 |
 
-In **Neon**, look for JuiceFS-managed metadata tables in the configured database. File text is not stored as an application document row. In **R2**, expect JuiceFS objects and blocks. Do not expect a plain `frontend/hello.txt` object that matches the filesystem path. Read files through JuiceFS or the swarm-file-system gateway.
+In **Neon**, look for JuiceFS-managed metadata tables in the configured database. File text is not stored as an application document row. In **R2**, expect JuiceFS objects and blocks. Do not expect a plain `frontend/hello.txt` object that matches the filesystem path. Read files through JuiceFS or the swarm-fs gateway.
 
 If the cloud services remain empty, first confirm which filesystem is mounted under the gateway's project `Root`. A local SQLite/file demo can use the same project names and roles as the cloud setup. Its data is entirely separate. Temporary helpers under `bin/mac-demo/`, if present, are Git-ignored. They are not part of a fresh checkout.
 
@@ -141,3 +141,13 @@ Migrating an existing volume needs a separate, approved plan for metadata and ob
 
 Changing the metadata URL or bucket URL alone does not move existing files. The helper deliberately contains no migration, reset, load, or destroy command.
 :::
+
+## Read-cache budgets
+
+The storage helper explicitly disables writeback and open-file metadata caching.
+It defaults to `JUICEFS_CACHE_SIZE_MB=1024`,
+`JUICEFS_CACHE_FREE_SPACE_RATIO=0.2`, `JUICEFS_BUFFER_SIZE_MB=64`,
+`JUICEFS_MAX_READAHEAD_MB=8`, and `JUICEFS_PREFETCH=1`. Change these trusted worker
+settings before startup; a buffer budget is not a whole-worker memory cap.
+Persist `JUICEFS_CACHE_DIR` on local disk to keep read blocks across recreation.
+Neither cache tuning nor cache loss changes the volume's metadata/bucket settings.

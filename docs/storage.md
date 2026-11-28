@@ -158,3 +158,13 @@ and objects: coordinate writers, preserve volume identity and object keys,
 transfer metadata, copy and verify objects, and switch workers together.
 Changing the metadata URL or bucket URL alone does not move existing files.
 The helper deliberately contains no migration, reset, load, or destroy command.
+
+## Read-cache budgets
+
+The storage helper explicitly disables writeback and open-file metadata caching.
+It defaults to `JUICEFS_CACHE_SIZE_MB=1024`,
+`JUICEFS_CACHE_FREE_SPACE_RATIO=0.2`, `JUICEFS_BUFFER_SIZE_MB=64`,
+`JUICEFS_MAX_READAHEAD_MB=8`, and `JUICEFS_PREFETCH=1`. Change these trusted worker
+settings before startup; a buffer budget is not a whole-worker memory cap.
+Persist `JUICEFS_CACHE_DIR` on local disk to keep read blocks across recreation.
+Neither cache tuning nor cache loss changes the volume's metadata/bucket settings.

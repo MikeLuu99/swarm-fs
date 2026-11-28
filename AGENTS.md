@@ -1,6 +1,6 @@
 # AGENTS.md
 
-anton-fs is a standalone Go agent sandbox and RBAC controller. JuiceFS runs as an
+swarm-fs is a standalone Go agent sandbox and RBAC controller. JuiceFS runs as an
 external executable; its source and storage drivers are not part of this module.
 The configured storage stack is Cloudflare R2 (S3 API) and PostgreSQL metadata.
 
@@ -19,7 +19,7 @@ The configured storage stack is Cloudflare R2 (S3 API) and PostgreSQL metadata.
 ## Build and test
 
 ```sh
-make build           # bin/anton-fs
+make build           # bin/swarm-fs
 make test            # go test -race ./...
 make vet             # go vet ./...
 make fmt             # go fmt ./...

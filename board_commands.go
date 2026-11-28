@@ -17,9 +17,6 @@
 package main
 
 import (
-	"anton-fs/internal/board"
-	"anton-fs/internal/gateway"
-	"anton-fs/internal/mountclient"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -28,16 +25,20 @@ import (
 	"io"
 	"os"
 	"time"
+
+	"github.com/MikeLuu99/swarm-fs/internal/board"
+	"github.com/MikeLuu99/swarm-fs/internal/gateway"
+	"github.com/MikeLuu99/swarm-fs/internal/mountclient"
 )
 
 func boardCommand(ctx context.Context, args []string) error {
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
 		_, _ = fmt.Fprintln(os.Stdout, `Project-scoped message boards (same SSH login as filesystem mounts):
-  swarm-file-system board channels [--profile FILE] PROJECT
-  swarm-file-system board create-channel --channel NAME [--description TEXT] PROJECT
-  swarm-file-system board read [--channel general] [--after CURSOR] [--thread ID] [--limit 50] PROJECT
-  swarm-file-system board post [--channel general] [--reply-to ID] [--request-id ID] --body TEXT PROJECT
-  swarm-file-system board post [--channel general] [--request-id ID] --body-file FILE PROJECT
+  swarm-fs board channels [--profile FILE] PROJECT
+  swarm-fs board create-channel --channel NAME [--description TEXT] PROJECT
+  swarm-fs board read [--channel general] [--after CURSOR] [--thread ID] [--limit 50] PROJECT
+  swarm-fs board post [--channel general] [--reply-to ID] [--request-id ID] --body TEXT PROJECT
+  swarm-fs board post [--channel general] [--request-id ID] --body-file FILE PROJECT
 
 All subcommands accept --profile FILE. Responses are JSON. Put flags before
 PROJECT. Reuse a request ID to safely retry an uncertain post. --body-file -
@@ -47,7 +48,7 @@ The board uses separate local SQLite storage, not JuiceFS metadata.`)
 	}
 	action := args[0]
 	if action != "channels" && action != "create-channel" && action != "read" && action != "post" {
-		return fmt.Errorf("unknown board command; run swarm-file-system board help")
+		return fmt.Errorf("unknown board command; run swarm-fs board help")
 	}
 	defaultProfile, err := mountclient.DefaultProfile()
 	if err != nil {
@@ -76,7 +77,7 @@ The board uses separate local SQLite storage, not JuiceFS metadata.`)
 		return err
 	}
 	if f.NArg() != 1 {
-		return fmt.Errorf("select one PROJECT after flags; run swarm-file-system board help")
+		return fmt.Errorf("select one PROJECT after flags; run swarm-fs board help")
 	}
 	if action == "post" {
 		if (body == "") == (bodyFile == "") {

@@ -24,12 +24,12 @@ trap 'rm -rf "$package_temp"' EXIT
 for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
     target_os=${target%/*}
     target_arch=${target#*/}
-    package="swarm-file-system_${version}_${target_os}_${target_arch}"
+    package="swarm-fs_${version}_${target_os}_${target_arch}"
     stage="$package_temp/$package"
     mkdir -p "$stage/dashboard"
     CGO_ENABLED=0 GOOS="$target_os" GOARCH="$target_arch" \
         go build -mod=readonly -buildvcs=false -trimpath -ldflags '-s -w' \
-        -o "$stage/swarm-file-system" .
+        -o "$stage/swarm-fs" .
     cp LICENSE "$stage/LICENSE"
     cp -R dashboard/dist "$stage/dashboard/dist"
     tar -czf "$output/$package.tar.gz" -C "$package_temp" "$package"

@@ -17,11 +17,12 @@
 package main
 
 import (
-	"anton-fs/internal/board"
 	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/MikeLuu99/swarm-fs/internal/board"
 )
 
 func TestBoardUsesAuthenticatedProjectAndAuthor(t *testing.T) {

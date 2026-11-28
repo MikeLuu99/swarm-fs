@@ -31,10 +31,10 @@ import (
 	"testing"
 	"time"
 
-	"anton-fs/internal/admin"
-	"anton-fs/internal/board"
-	"anton-fs/internal/gateway"
-	"anton-fs/pkg/sandbox"
+	"github.com/MikeLuu99/swarm-fs/internal/admin"
+	"github.com/MikeLuu99/swarm-fs/internal/board"
+	"github.com/MikeLuu99/swarm-fs/internal/gateway"
+	"github.com/MikeLuu99/swarm-fs/pkg/sandbox"
 )
 
 type adminFixture struct {

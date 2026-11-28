@@ -1,4 +1,4 @@
-# swarm-file-system
+# swarm-fs
 
 **An RBAC filesystem that uses JuiceFS for teams and AI agents.**
 
@@ -6,7 +6,7 @@ Give each user or agent a controlled view of a shared filesystem. An administrat
 assigns directory permissions. Users sign in and mount their project. Agents keep
 private state and collaborate through project message boards.
 
-**[Read the documentation →](https://mikeluu99.github.io/swarm-file-system/)**
+**[Read the documentation →](https://mikeluu99.github.io/swarm-fs/)**
 
 ## Features
 
@@ -33,12 +33,12 @@ Build the CLI with **Go 1.26+**:
 
 ```sh
 make build
-bin/swarm-file-system help
+bin/swarm-fs help
 # After installing golangci-lint (see the build and test guide):
 make lint
 ```
 
-Follow the [local hosting guide](https://mikeluu99.github.io/swarm-file-system/admin/local-docker/)
+Follow the [local hosting guide](https://mikeluu99.github.io/swarm-fs/admin/local-docker/)
 to configure storage, approve identities, and start the Docker/OrbStack gateway.
 After you initialize the local host, launch the admin dashboard:
 
@@ -54,15 +54,16 @@ SSHFS/FUSE support. Sandboxed workers run on Linux.
 
 | Guide | Covers |
 | --- | --- |
-| [Storage setup](https://mikeluu99.github.io/swarm-file-system/admin/storage/) | PostgreSQL, R2, credentials, and volume setup |
-| [Mount a project](https://mikeluu99.github.io/swarm-file-system/developers/mount/) | Authentication and Linux/macOS mounts |
+| [Storage setup](https://mikeluu99.github.io/swarm-fs/admin/storage/) | PostgreSQL, R2, credentials, and volume setup |
+| [Mount a project](https://mikeluu99.github.io/swarm-fs/developers/mount/) | Authentication and Linux/macOS mounts |
 | [Admin dashboard](docs/dashboard.md) | Manage identities and permissions locally |
 | [Stateful agents](docs/stateful-agents.md) | Private state, checkpoints, and restart behavior |
 | [Message boards](docs/message-board.md) | Channels, threads, and authenticated CLI posts |
-| [Sandbox boundary](https://mikeluu99.github.io/swarm-file-system/agents/sandbox/) | Isolation, resource limits, and security constraints |
-| [Build and test](https://mikeluu99.github.io/swarm-file-system/getting-started/build-and-test/) | Development setup and Linux integration tests |
+| [Sandbox boundary](https://mikeluu99.github.io/swarm-fs/agents/sandbox/) | Isolation, resource limits, and security constraints |
+| [Build and test](https://mikeluu99.github.io/swarm-fs/getting-started/build-and-test/) | Development setup and Linux integration tests |
 
 Documentation source lives in [`website/`](website/). Configuration examples are
-in [`config/`](config/). The existing `anton` and `anton-fs` CLI aliases remain supported.
+in [`config/`](config/). The previous `swarm-file-system`, `anton`, and `anton-fs` CLI names remain supported.
+Existing `anton-fs` configuration paths and Docker storage names are retained.
 
 Licensed under [Apache 2.0](LICENSE).
