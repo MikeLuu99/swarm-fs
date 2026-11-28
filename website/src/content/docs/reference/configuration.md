@@ -1,0 +1,101 @@
+---
+title: Configuration reference
+description: Fields in gateway.json, policy.json, and the storage environment file.
+---
+
+All configuration is administrator-owned. Tasks and clients cannot supply roles, host paths, or commands through these files.
+
+## Gateway configuration (`gateway.json`)
+
+```json title="config/gateway.example.json"
+{
+  "Listen": "127.0.0.1:2222",
+  "HostKeyFile": "/etc/anton-fs/ssh_host_ed25519_key",
+  "WorkerExecutable": "/usr/local/bin/anton-fs",
+  "MaxSessionSeconds": 3600,
+  "MaxConnections": 64,
+  "Runner": { "Executable": "/usr/bin/bwrap", "CgroupParent": "/sys/fs/cgroup/juicefs-agents" },
+  "Users": { "alice": { "PublicKeys": ["..."], "Projects": { "acme": ["frontend-developer"] } } },
+  "Projects": { "acme": { "Root": "...", "Roles": { "frontend-developer": [] } } }
+}
+```
+
+### Top-level fields
+
+| Field | Meaning |
+| --- | --- |
+| `Listen` | SSH listener address. The example binds only to localhost. |
+| `HostKeyFile` | Absolute path to the private gateway host key. |
+| `WorkerExecutable` | Executable **inside the sandbox runtime** that supplies the SFTP worker, normally `/usr/local/bin/anton-fs`. |
+| `MaxSessionSeconds` | Maximum connection lifetime, from 1 to 86400 seconds. |
+| `MaxConnections` | Maximum concurrent SSH connections, including handshakes. Must be bounded. |
+| `Runner` | Trusted Bubblewrap executable and delegated cgroup parent. |
+| `Users` | Approved public keys and project-to-role memberships. |
+| `Projects` | Worker paths, runtime, resource limits, and role grants for each project. |
+
+### Users and projects
+
+- User and project names may contain letters, digits, underscores, and hyphens, must start with a letter or digit, and are limited to 64 characters.
+- Use ordinary SSH public keys without `authorized_keys` options or certificates.
+- `Projects` policies must not contain `Agents`; the gateway derives that mapping from the authenticated user's membership.
+- A project membership can assign multiple roles, subject to validation of conflicting grants.
+
+| Project field | Meaning |
+| --- | --- |
+| `Root` | Existing subdirectory of the JuiceFS mount. Never the volume root. |
+| `RunsRoot` | Existing directory for private run directories, separate from `Root`. |
+| `RuntimeRoot` | Trusted, minimal runtime directory. |
+| `Identity` | `UID` and `GID` mapped inside the sandbox. |
+| `Limits` | `MemoryBytes`, `PIDs`, and `CPUQuota`. |
+| `Roles` | Map of role names to directory grant lists. |
+
+### Role grants
+
+| Grant field | Meaning |
+| --- | --- |
+| `Path` | Source directory relative to `Root`. |
+| `Target` | Sandbox target, under `/memory`, `/inputs`, or `/project`. |
+| `Writable` | When true, grant read/write; otherwise read-only. Omit for read-only. |
+
+Conflicting or overlapping grants are rejected. `/memory` and `/inputs` are always read-only. `/work` and `/output` are created unique and writable for each run.
+
+## Task policy (`policy.json`)
+
+```json title="config/policy.example.json"
+{
+  "Policy": {
+    "Root": "/srv/juicefs/agent-data",
+    "RunsRoot": "/srv/juicefs/agent-runs",
+    "RuntimeRoot": "/srv/agent-runtime",
+    "Identity": { "UID": 1000, "GID": 1000 },
+    "Limits": { "MemoryBytes": 536870912, "PIDs": 64, "CPUQuota": 100000 },
+    "Agents": { "frontend-agent": ["frontend-developer"] },
+    "Roles": { "frontend-developer": [] }
+  },
+  "Runner": { "Executable": "/usr/bin/bwrap", "CgroupParent": "/sys/fs/cgroup/juicefs-agents" }
+}
+```
+
+The `Policy` object uses the same `Root`, `RunsRoot`, `RuntimeRoot`, `Identity`, `Limits`, and `Roles` fields as a gateway project. It additionally contains `Agents`, mapping operator-selected agent names to roles. The top-level `Runner` object configures Bubblewrap and the delegated cgroup parent.
+
+:::caution[Agent selection is not authentication]
+The `-agent` flag is an operator input. Do not expose it to untrusted users as a way to choose their permissions.
+:::
+
+## Storage environment
+
+The helper reads the environment file only when passed its absolute path. Keep it private (`chmod 600`) and outside every granted directory.
+
+| Variable | Value |
+| --- | --- |
+| `JUICEFS_BIN` | Absolute path to a compatible JuiceFS executable supporting `--no-internal`. |
+| `META_URL` | `postgres://USER@HOST:5432/DATABASE?sslmode=verify-full`. |
+| `META_PASSWORD` | PostgreSQL role password, kept out of `META_URL` and command arguments. |
+| `R2_ENDPOINT` | Account S3 endpoint, without bucket name or trailing slash. |
+| `R2_BUCKET` | Bucket name. |
+| `ACCESS_KEY`, `SECRET_KEY` | R2 S3 credentials used when formatting a new volume. |
+| `JUICEFS_VOLUME` | Name for a fresh JuiceFS volume. |
+| `JUICEFS_MOUNTPOINT` | Worker mountpoint, e.g. `/srv/juicefs`. |
+| `JUICEFS_CACHE_DIR` | Cache directory outside the mount, e.g. `/var/cache/anton-fs`. |
+
+Changing `.env` does not migrate an existing volume or replace the bucket configuration stored in its metadata. See the [storage guide](/anton-fs/admin/storage/) for `check`, `format-new`, and `mount`.
