@@ -8,6 +8,24 @@ SDK. Persistent worker read caching and explicit budgets are implemented.
 Authorized warmup jobs, UI status, client caching, and shared caching across
 workers remain planned. Broader workload benchmarks are still needed.
 
+## Read path
+
+```mermaid
+flowchart TB
+  accTitle: Authorized file reads and the worker cache
+  accDescr: A task can read only through its granted filesystem view. JuiceFS uses cached metadata and data when available, fetches missing metadata from PostgreSQL and missing blocks from R2, and may admit fetched blocks to the worker read cache outside task mounts.
+  View["Authorized filesystem view"] --> Read["Host JuiceFS read"]
+  Read -->|Metadata lookup as needed| Meta[("PostgreSQL metadata")]
+  Read --> Hit{"Required data already cached?"}
+  Hit -->|Yes| Return["Return file data through the granted view"]
+  Hit -->|No| Fetch["Fetch missing blocks from R2"]
+  Fetch --> Return
+  Fetch -->|Eligible blocks| Cache[("Worker read cache outside task mounts")]
+  Cache -.->|Serve later reads| Hit
+```
+
+Cache hits reuse data after the filesystem view has been authorized. They do not grant access to another role’s files. Kernel and application caches may satisfy a read earlier than the worker block cache shown here. Cache admission and eviction depend on the configured budgets.
+
 ## Enable the worker read cache
 
 New `host init` deployments automatically use a dedicated named Docker volume at

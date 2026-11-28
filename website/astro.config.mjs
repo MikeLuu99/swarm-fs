@@ -1,13 +1,17 @@
 // @ts-check
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
+import { satteri } from '@astrojs/markdown-satteri';
+import { mermaid } from './src/plugins/mermaid.mjs';
 
 export default defineConfig({
 	site: 'https://mikeluu99.github.io',
 	base: '/swarm-fs',
+	markdown: { processor: satteri({ mdastPlugins: [mermaid] }) },
 	integrations: [
 		starlight({
 			title: 'swarm-fs',
+			customCss: ['./src/styles/diagrams.css'],
 			description: 'An RBAC filesystem for teams and AI agents, built on JuiceFS.',
 			editLink: {
 				baseUrl: 'https://github.com/MikeLuu99/swarm-fs/edit/main/website/',

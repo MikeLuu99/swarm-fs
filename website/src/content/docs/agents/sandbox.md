@@ -51,6 +51,26 @@ Directory grants expose their contents, including hard links. Keep private data 
 
 ## Limits and lifecycle
 
+```mermaid
+flowchart TB
+  accTitle: Fail-closed sandbox startup and cleanup
+  accDescr: The controller validates the specification, configures cgroup limits, then starts runsc. Invalid policy or missing limits reject execution. Startup failures, task exit and cancellation enter cleanup. Cleanup failures are reported rather than treated as success.
+  Spec["Controller-generated sandbox specification"] --> Valid{"Paths, grants and JuiceFS controls safe?"}
+  Valid -->|No| Reject["Reject execution"]
+  Valid -->|Yes| Limits{"Cgroup limits configured?"}
+  Limits -->|No| Reject
+  Limits -->|Yes| Start["Start runsc inside the cgroup"]
+  Start -->|Isolation established| Task["Run task with approved mounts and no network"]
+  Start -->|Startup failed| Stop["Kill remaining descendants"]
+  Task -->|Exit, timeout or cancellation| Stop
+  Stop --> Clean{"Cleanup succeeded and cgroup empty?"}
+  Clean -->|Yes| Remove["Remove cgroup and temporary runtime bundle"]
+  Remove --> Result["Return task result"]
+  Clean -->|No| Error["Return cleanup error and diagnostic path"]
+```
+
+This diagram covers controlled startup, exit and cancellation. On abrupt controller SIGKILL, parent-death signals stop the runtime; the worker manager must reclaim abandoned resources.
+
 Before any runtime code executes, the controller creates a cgroup, sets `memory.max`, `memory.swap.max=0`, `memory.oom.group=1`, `pids.max`, and `cpu.max`, then starts runsc atomically inside it. `CPUQuota` is CPU microseconds per 100000-microsecond period. gVisor also receives the budgets in OCI; a hard `RLIMIT_NPROC` limits guest processes. The host PID limit includes runtime threads and can be reached before the guest limit. No controller is optional.
 
 SIGINT, SIGTERM, context cancellation, timeout, normal exit, and execution failure kill remaining descendants with `cgroup.kill`, wait for an empty group, and remove it. Cleanup errors propagate. Runtime bundles are private temporary directories removed after cgroup cleanup succeeds. The launcher sets a parent-death signal; attached runsc also ties its sentry/gofer lifetime to the launcher. A SIGKILL integration test confirms the task stops after controller death. The worker manager must reclaim abandoned empty cgroups, temporary bundles, and retained run directories after an abrupt death.

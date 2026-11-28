@@ -7,17 +7,23 @@ swarm-fs separates the **trusted controller** from the **filesystem backend**. T
 
 ## Architecture
 
-```text
-Developer laptop                     Trusted Linux worker
-  swarm-fs login/projects/mount        Gateway (SSH/SFTP)
-  SSHFS with pinned host key            │  key auth → project → roles
-         │                               │  config re-read every 2s → revoke
-         └────────── SSH/SFTP ────────────┤
-                                          ├─ SFTP worker (os.Root per grant)
-                                          ├─ gVisor runner (no network, cgroups)
-                                          └─ granted subdirectories of a JuiceFS mount
-                                                     │
-                                    PostgreSQL metadata + Cloudflare R2 objects
+```mermaid
+flowchart TB
+  accTitle: swarm-fs architecture and trust boundary
+  accDescr: A client reaches the trusted SSH gateway. The gateway starts a role-scoped SFTP worker inside gVisor. Filesystem requests use the host JuiceFS client, which alone connects to PostgreSQL and R2. Board requests go to local SQLite.
+  Client["Developer or agent: CLI and SSHFS"] -->|SSH with pinned host key| Gateway
+  subgraph Worker["Trusted Linux worker"]
+    Policy["Approved keys, memberships and roles"] --> Gateway["SSH gateway: authenticate and authorize"]
+    Gateway -->|Approved sandbox specification| Runner["Controller: enforce limits and start runsc"]
+    subgraph Sandbox["Task boundary: gVisor and cgroup v2"]
+      Files["SFTP worker: os.Root per grant"] --> View["Granted project paths and optional state"]
+    end
+    Runner --> Files
+    View -->|Filesystem I/O| JuiceFS["Host JuiceFS mount and read cache"]
+    Gateway -->|Authorized board RPC| Board[("Local SQLite message board")]
+  end
+  JuiceFS -->|Metadata| Postgres[("PostgreSQL / Neon")]
+  JuiceFS -->|File blocks| R2[("Cloudflare R2")]
 ```
 
 An admin defines approved SSH public keys, project memberships, and role grants. The gateway derives permissions from the authenticated user. Clients cannot supply their own roles, server paths, or commands.
@@ -32,6 +38,17 @@ The [gateway example](https://github.com/MikeLuu99/swarm-fs/blob/main/config/gat
 A local mount exports `/project/frontend` as `frontend/` under the mountpoint. Directories without a grant are absent. Sandboxed command tasks can also receive read-only `/memory` and `/inputs`, plus private writable `/work` and `/output`. SFTP does not export these directories.
 
 ## Role grants
+
+```mermaid
+flowchart LR
+  accTitle: Two agents with different directory permissions
+  accDescr: Alice has the frontend role and can read and write frontend files. Bob has the backend role and can read frontend files and read and write backend files. Alice has no backend grant.
+  Alice["Alice: frontend role"] -->|Read and write| Frontend["/project/frontend"]
+  Bob["Bob: backend role"] -->|Read only| Frontend
+  Bob -->|Read and write| Backend["/project/backend"]
+```
+
+Alice has no backend grant, so `/project/backend` is absent from her view. Both agents can work on the same underlying frontend data with different access modes.
 
 `pkg/sandbox.Policy` maps controller-selected agents to roles. Each role grants a directory under `Root`, its sandbox target, and read or write access. Agents receive all grants from their assigned roles. The system rejects conflicting or overlapping grants. Targets must be under `/memory`, `/inputs`, or `/project`. `/memory` and `/inputs` are always read-only. Each preparation also creates unique writable `/work` and `/output` directories under `RunsRoot`.
 
@@ -63,7 +80,7 @@ The runner rejects sources that expose `.control` or `.jfs.control`. It also rej
 
 | Component | Responsibility |
 | --- | --- |
-| Agent controller | Authentication, roles, directory grants, task scheduling |
+| Agent controller | Authentication, roles, directory grants, sandbox specifications |
 | Sandbox runner | gVisor, namespaces, limits, process lifecycle |
 | JuiceFS executable | FUSE filesystem, metadata transactions, object operations |
 | PostgreSQL | JuiceFS metadata persistence |

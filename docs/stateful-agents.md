@@ -2,6 +2,22 @@
 
 An agent's identity, filesystem state, and compute session have separate lifetimes. The controller authenticates the identity. JuiceFS keeps its files. A sandbox can exit and be recreated. This follows the workspace/compute separation described in [Hello's JuiceFS case study](https://juicefs.com/en/blog/user-stories/hello-builds-stateful-ai-workspace-with-juicefs).
 
+## State and compute lifetimes
+
+```mermaid
+flowchart TB
+  accTitle: Persistent agent state outlives a compute session
+  accDescr: Alice saves a checkpoint to her private JuiceFS state directory during the first session. After exit or cancellation, a new authenticated session for Alice reads the same state. The adapter reloads files rather than automatically restoring process or model memory.
+  First["Alice: first sandbox session"] -->|Save acknowledged checkpoint| State[("JuiceFS: StateRoot/alice")]
+  First -.->|Exit or cancellation| Next["Alice: new authenticated session"]
+  State -->|Load memory and checkpoint| Next
+  Next --> Check{"Deadline valid and work unfinished?"}
+  Check -->|Yes| Resume["Resume bounded work"]
+  Check -->|No| Halt["Halt"]
+```
+
+Saved files survive a session. The adapter must load them explicitly and preserve the original halt conditions when it resumes.
+
 ## Enable private state
 
 An administrator can add an optional `StateRoot` to a project's trusted policy:
