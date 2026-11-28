@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# Trusted worker startup. Never formats a remote volume or weakens isolation.
+set -euo pipefail
+umask 077
+
+mode=${1:-serve}
+case "$mode" in serve|preflight) ;; *) echo 'usage: entrypoint.sh {serve|preflight}' >&2; exit 1 ;; esac
+cgroup_root=${ANTONFS_CGROUP_ROOT:-/sys/fs/cgroup}
+if [[ ! $cgroup_root =~ ^/[a-zA-Z0-9/_-]+$ ]]; then
+    echo 'ANTONFS_CGROUP_ROOT must be a clean absolute cgroup v2 path.' >&2
+    exit 1
+fi
+if [[ ! -c /dev/fuse ]]; then
+    echo 'Worker cannot start: /dev/fuse is unavailable.' >&2
+    exit 1
+fi
+if [[ $(stat -f -c %T "$cgroup_root") != cgroup2fs ]]; then
+    echo 'Worker cannot start: a writable cgroup v2 hierarchy is required.' >&2
+    exit 1
+fi
+controllers=$(cat "$cgroup_root/cgroup.controllers")
+for controller in cpu memory pids; do
+    if [[ " $controllers " != *" $controller "* ]]; then
+        echo "Worker cannot start: cgroup v2 controller $controller is unavailable. No v1 fallback is permitted." >&2
+        exit 1
+    fi
+done
+
+cgroup_parent=$cgroup_root/anton-fs-tasks
+probe=/run/anton-fs-preflight
+probe_mounted=0
+cloud_mounted=0
+mount_pid=
+gateway_pid=
+cleanup() {
+    trap - EXIT TERM INT
+    if [[ -n $gateway_pid ]]; then
+        kill -TERM "$gateway_pid" 2>/dev/null || true
+        wait "$gateway_pid" 2>/dev/null || true
+    fi
+    if [[ $cloud_mounted == 1 ]]; then timeout 15s juicefs umount /srv/juicefs || true; fi
+    if [[ -n $mount_pid ]]; then
+        kill -TERM "$mount_pid" 2>/dev/null || true
+        wait "$mount_pid" 2>/dev/null || true
+    fi
+    if [[ $probe_mounted == 1 ]]; then timeout 10s juicefs umount "$probe/mount" || true; fi
+    rmdir "$cgroup_parent" 2>/dev/null || true
+}
+# These controls affect this worker VM/delegation, never the physical Fly host.
+echo '+cpu +memory +pids' > "$cgroup_root/cgroup.subtree_control"
+mkdir "$cgroup_parent"
+trap cleanup EXIT
+trap 'exit 0' TERM INT
+echo '+cpu +memory +pids' > "$cgroup_parent/cgroup.subtree_control"
+
+mkdir -p "$probe/mount" /srv/agent-runtime/usr/local/bin \
+    /srv/agent-runtime/proc /srv/agent-runtime/dev /srv/agent-runtime/tmp \
+    /srv/agent-runtime/work /srv/agent-runtime/output \
+    /srv/agent-runtime/memory /srv/agent-runtime/inputs \
+    /srv/agent-runtime/project/frontend /srv/agent-runtime/project/backend
+cp /usr/local/bin/anton-fs /srv/agent-runtime/usr/local/bin/anton-fs
+
+# Probe FUSE with disposable LOCAL storage before reading cloud credentials.
+juicefs --no-agent format --storage file --bucket "$probe/objects" \
+    "sqlite3://$probe/meta.db" anton-fs-preflight > "$probe/fuse.log" 2>&1
+juicefs --no-agent mount -d --no-internal --backup-meta 0 \
+    --cache-dir "$probe/cache" --log "$probe/mount.log" \
+    "sqlite3://$probe/meta.db" "$probe/mount" >> "$probe/fuse.log" 2>&1
+probe_mounted=1
+mkdir -p "$probe/mount/data" "$probe/mount/runs"
+printf 'ready\n' > "$probe/mount/data/check"
+[[ $(cat "$probe/mount/data/check") == ready ]]
+cat > "$probe/policy.json" <<JSON
+{
+  "Policy": {
+    "Root": "$probe/mount",
+    "RunsRoot": "$probe/mount/runs",
+    "RuntimeRoot": "/srv/agent-runtime",
+    "Identity": {"UID": 1000, "GID": 1000},
+    "Limits": {"MemoryBytes": 134217728, "PIDs": 32, "CPUQuota": 100000},
+    "Agents": {"preflight": ["preflight"]},
+    "Roles": {"preflight": [{"Path": "data", "Target": "/project"}]}
+  },
+  "Runner": {"Executable": "/usr/bin/bwrap", "CgroupParent": "$cgroup_parent"}
+}
+JSON
+# Exercises namespace creation, FUSE binds, clone3 placement, and cgroup cleanup.
+if ! /usr/local/bin/anton-fs -config "$probe/policy.json" -agent preflight -- \
+    /usr/local/bin/anton-fs sftp-worker . > "$probe/runner.log" 2>&1 < /dev/null; then
+    echo 'Worker sandbox preflight failed:' >&2
+    cat "$probe/runner.log" >&2
+    exit 1
+fi
+juicefs umount "$probe/mount"
+probe_mounted=0
+echo 'Worker preflight passed: FUSE, Bubblewrap, cgroup v2, clone3, and cleanup.'
+if [[ $mode == preflight ]]; then exit 0; fi
+
+for file in /run/anton-fs/storage.env /run/anton-fs/gateway.json /run/anton-fs/host_key; do
+    if [[ ! -s $file ]]; then echo "Missing required runtime secret file: $file" >&2; exit 1; fi
+    chmod 600 "$file"
+done
+# Only this fixed mountpoint is supervised below. The file is trusted shell
+# configuration, as with scripts/storage.sh; do not accept it from task code.
+(
+    source /run/anton-fs/storage.env
+    [[ $JUICEFS_BIN == /usr/local/bin/juicefs && $JUICEFS_MOUNTPOINT == /srv/juicefs ]]
+) || { echo 'Hosted storage must use /usr/local/bin/juicefs and /srv/juicefs.' >&2; exit 1; }
+# Create empty mount targets for every configured role in the minimal runtime.
+# No shell, interpreter, credentials, or storage client is copied into it.
+targets=$(jq -er '[.Projects[].Roles[][] | .Target] | unique | .[]' /run/anton-fs/gateway.json)
+while IFS= read -r target; do
+    case "$target" in /project|/project/*|/memory|/memory/*|/inputs|/inputs/*) ;;
+        *) echo 'Invalid runtime mount target in gateway configuration.' >&2; exit 1 ;; esac
+    case "$target/" in *'/../'*|*'/./'*|*'//'*) echo 'Runtime mount targets must be clean paths.' >&2; exit 1 ;; esac
+    mkdir -p -- "/srv/agent-runtime$target"
+done <<< "$targets"
+if mountpoint -q /srv/juicefs; then
+    echo 'Refusing to replace an existing mount at /srv/juicefs.' >&2
+    exit 1
+fi
+# Full mode mounts the EXISTING PostgreSQL/R2 volume. It never initializes one.
+bash /opt/anton-fs/storage.sh mount /run/anton-fs/storage.env > /run/anton-fs/juicefs.log 2>&1 &
+mount_pid=$!
+for ((attempt=0; attempt<240; attempt++)); do
+    if mountpoint -q /srv/juicefs; then cloud_mounted=1; break; fi
+    if ! kill -0 "$mount_pid" 2>/dev/null; then
+        echo 'Cloud mount failed. Inspect the private /run/anton-fs/juicefs.log.' >&2
+        exit 1
+    fi
+    sleep 0.5
+done
+if [[ $cloud_mounted != 1 ]]; then echo 'Cloud mount readiness timed out.' >&2; exit 1; fi
+/usr/local/bin/anton-fs serve -config /run/anton-fs/gateway.json &
+gateway_pid=$!
+wait -n "$mount_pid" "$gateway_pid" || true
+echo 'A required worker process exited; shutting down the worker.' >&2
+exit 1

@@ -1,4 +1,4 @@
-.PHONY: build test vet fmt worker-build worker-check test-linux
+.PHONY: build test vet fmt worker-build worker-check test-linux test-deploy
 
 build:
 	go build -o bin/anton-fs .
@@ -20,3 +20,7 @@ worker-check:
 
 test-linux: worker-build
 	bash scripts/test-linux.sh
+
+test-deploy:
+	python3 scripts/test-prepare-fly.py
+	bash -n deploy/fly/entrypoint.sh
