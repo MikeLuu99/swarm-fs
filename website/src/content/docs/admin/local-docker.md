@@ -19,7 +19,7 @@ export PATH="$PWD/bin:$PATH"
 swarm-fs doctor
 ```
 
-`doctor` checks the Linux Docker daemon and Compose. It does not connect to storage. Startup also verifies actual FUSE mounts, Bubblewrap, cgroup v2 resource limits, `clone3`, and cleanup. A successful dependency check alone does not prove those kernel capabilities.
+`doctor` checks the Linux Docker daemon and Compose. It does not connect to storage. Startup also verifies actual FUSE mounts, gVisor, cgroup v2 resource limits, `clone3`, and cleanup. A successful dependency check alone does not prove those kernel capabilities.
 
 Initialize a **new** private deployment directory with the existing storage configuration and gateway policy:
 
@@ -157,7 +157,7 @@ make local-logs
 make local-down
 ```
 
-`local-up` builds the hosted worker and waits for its SSH listener. Startup first tests local FUSE, Bubblewrap, and cgroup v2. It then mounts the cloud volume with `--no-internal`. Missing isolation or a failed cloud mount rejects startup.
+`local-up` builds the hosted worker and waits for its SSH listener. Startup first tests local FUSE, gVisor, and cgroup v2. It then mounts the cloud volume with `--no-internal`. Missing isolation or a failed cloud mount rejects startup.
 
 The container restarts unless you stop it explicitly, provided OrbStack is running. The health check confirms the listener. Use a real SFTP operation to check storage access and permissions.
 
@@ -217,3 +217,9 @@ not total process-memory or filesystem quotas. The worker cache reduces repeated
 object-store reads; client operations still cross SSH.
 
 See [cache settings and validation](/swarm-fs/reference/caching/).
+
+## Upgrading an existing Bubblewrap worker
+
+New `host init` deployments select gVisor. Existing private deployment configs and the running worker are not rewritten automatically. Before upgrading, review the project's limits (examples use 512 MiB, 256 PIDs, one CPU) and set `Runner.Type` to `gvisor`, `Runner.Executable` to `/usr/local/bin/runsc`, retaining the delegated `CgroupParent`. Rebuild the hosted image and restart during a maintenance window: changing the runner revokes active sessions. The image includes the pinned runsc release and its required sidecars. No storage format, metadata migration, or ownership change is required.
+
+The gVisor shared-mount backend supports ordinary POSIX rename, including SSHFS, but rejects atomic no-replace rename (SFTP v3 `Rename`). Review application compatibility before changing the live worker.

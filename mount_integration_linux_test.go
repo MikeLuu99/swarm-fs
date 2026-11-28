@@ -17,27 +17,47 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/MikeLuu99/swarm-fs/internal/mountclient"
+	"github.com/MikeLuu99/swarm-fs/pkg/sandbox"
 
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 )
 
 func TestMountGatewayIntegration(t *testing.T) {
+	for _, backend := range []string{"bubblewrap", "gvisor"} {
+		t.Run(backend, func(t *testing.T) { testMountGatewayIntegration(t, backend) })
+	}
+}
+
+func testMountGatewayIntegration(t *testing.T, backend string) {
 	if os.Getenv("SANDBOX_INTEGRATION") != "1" {
 		t.Skip("requires disposable Linux FUSE/cgroup test worker")
 	}
 	f := newGatewayFixture(t)
+	if os.Getenv("SWARM_REMOTE_TEST") == "1" {
+		f.config.MaxSessionSeconds = 3600
+	}
 	p := f.config.Projects["acme"]
+	p.Limits.MemoryBytes = 512 << 20
+	p.Limits.PIDs = 256
+	f.config.Runner.Type = backend
+	if backend == "gvisor" {
+		f.config.Runner.Executable = "/usr/local/bin/runsc"
+	}
 	base, err := os.MkdirTemp(os.Getenv("SANDBOX_DATA_PARENT"), "anton-fs-mount-test-")
 	if err != nil {
 		t.Fatal(err)
@@ -143,10 +163,23 @@ func TestMountGatewayIntegration(t *testing.T) {
 	if err := write(front, "/frontend/source", "frontend"); err != nil {
 		t.Fatal(err)
 	}
-	if err := front.Rename("/frontend/source", "/frontend/staged"); err != nil {
+	if backend == "gvisor" {
+		// runsc deliberately rejects RENAME_NOREPLACE on shared gofer mounts.
+		// Never emulate it using an existence check followed by an overwriting rename.
+		if err := front.Rename("/frontend/source", "/frontend/no-replace"); err == nil {
+			t.Fatal("shared mount unexpectedly accepted RENAME_NOREPLACE")
+		}
+		if _, err := front.Stat("/frontend/source"); err != nil {
+			t.Fatal("failed rename lost its source")
+		}
+		if _, err := front.Stat("/frontend/no-replace"); err == nil {
+			t.Fatal("failed rename created its destination")
+		}
+	}
+	if err := front.PosixRename("/frontend/source", "/frontend/staged"); err != nil {
 		t.Fatal(err)
 	}
-	if err := front.Rename("/frontend/staged", "/frontend/source"); err != nil {
+	if err := front.PosixRename("/frontend/staged", "/frontend/source"); err != nil {
 		t.Fatal(err)
 	}
 	if err := write(back, "/backend/secret", "backend"); err != nil {
@@ -289,6 +322,10 @@ func TestMountGatewayIntegration(t *testing.T) {
 		})
 	}
 
+	if os.Getenv("SWARM_BENCHMARK_DIR") != "" {
+		t.Run("latency", func(t *testing.T) { measureSandboxLatency(t, f, backend, front) })
+	}
+
 	// Revocation must close a live protocol handle and reclaim its task cgroup.
 	handle, err := front.Open("/frontend/source")
 	if err != nil {
@@ -330,4 +367,126 @@ func TestMountGatewayIntegration(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+// The optional measurement uses the same gateway and real JuiceFS mount as the
+// boundary tests. Three warmups precede 30 measured observations per operation.
+func measureSandboxLatency(t *testing.T, f *gatewayFixture, backend string, client *sftp.Client) {
+	const warmups, samples = 3, 30
+	observations := map[string][]float64{}
+	measure := func(name string, op func() error) {
+		t.Helper()
+		for i := 0; i < warmups+samples; i++ {
+			start := time.Now()
+			if err := op(); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if i >= warmups {
+				observations[name] = append(observations[name], float64(time.Since(start))/float64(time.Millisecond))
+			}
+		}
+	}
+	data := bytes.Repeat([]byte("x"), 4096)
+	file, err := client.Create("/frontend/latency-data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = file.Write(data)
+	if closeErr := file.Close(); err != nil || closeErr != nil {
+		t.Fatalf("seed: %v %v", err, closeErr)
+	}
+	measure("session_open_close_ms", func() error {
+		sshClient, err := f.dial("alice+acme", f.alice)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = sshClient.Close() }()
+		fs, err := sftp.NewClient(sshClient)
+		if err != nil {
+			return err
+		}
+		return fs.Close()
+	})
+	measure("stat_ms", func() error { _, err := client.Stat("/frontend/latency-data"); return err })
+	measure("read_4k_ms", func() error {
+		file, err := client.Open("/frontend/latency-data")
+		if err != nil {
+			return err
+		}
+		got, readErr := io.ReadAll(file)
+		closeErr := file.Close()
+		if readErr != nil {
+			return readErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+		if !bytes.Equal(got, data) {
+			return fmt.Errorf("read mismatch")
+		}
+		return nil
+	})
+	measure("write_rename_4k_ms", func() error {
+		file, err := client.Create("/frontend/latency-new")
+		if err != nil {
+			return err
+		}
+		_, writeErr := file.Write(data)
+		closeErr := file.Close()
+		if writeErr != nil {
+			return writeErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+		if err := client.PosixRename("/frontend/latency-new", "/frontend/latency-written"); err != nil {
+			return err
+		}
+		return client.Remove("/frontend/latency-written")
+	})
+	p := f.config.Projects["acme"]
+	p.Agents = map[string][]string{"alice": {"frontend"}}
+	measure("task_lifecycle_ms", func() error {
+		spec, run, err := p.Prepare("alice", []string{"/usr/local/bin/anton-fs", "sftp-worker", "."})
+		if err != nil {
+			return err
+		}
+		defer func() { _ = os.RemoveAll(run) }()
+		timeout := 10 * time.Second
+		if os.Getenv("SWARM_REMOTE_TEST") == "1" {
+			timeout = 30 * time.Second
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		return f.config.Runner.Run(ctx, spec, io.Discard, io.Discard)
+	})
+	type latencySummary struct {
+		MedianMS float64 `json:"median_ms"`
+		P95MS    float64 `json:"p95_ms"`
+	}
+	summaries := map[string]latencySummary{}
+	for name, values := range observations {
+		values = slices.Clone(values)
+		slices.Sort(values)
+		summary := latencySummary{(values[len(values)/2-1] + values[len(values)/2]) / 2, values[(len(values)*95+99)/100-1]}
+		summaries[name] = summary
+		t.Logf("%s: median %.3f ms, p95 %.3f ms (n=%d)", name, summary.MedianMS, summary.P95MS, len(values))
+	}
+	report := struct {
+		Backend      string                    `json:"backend"`
+		Warmups      int                       `json:"warmups"`
+		Samples      int                       `json:"samples"`
+		Limits       sandbox.Limits            `json:"limits"`
+		Summary      map[string]latencySummary `json:"summary"`
+		Observations map[string][]float64      `json:"observations"`
+	}{backend, warmups, samples, p.Limits, summaries, observations}
+	raw, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(os.Getenv("SWARM_BENCHMARK_DIR"), backend+".json")
+	if err := os.WriteFile(name, append(raw, '\n'), 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("latency samples saved to %s", name)
 }

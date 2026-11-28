@@ -16,7 +16,7 @@ hero:
 
 import { Card, CardGrid, LinkCard, Aside } from '@astrojs/starlight/components';
 
-swarm-fs adds an authorization layer in front of a shared [JuiceFS](https://juicefs.com/) volume. An administrator assigns roles. Each role grants read-only or read/write access to directories. A trusted Linux worker enforces these grants with Bubblewrap and cgroups v2. The worker applies the grants when a developer mounts a project or an agent runs a task.
+swarm-fs adds an authorization layer in front of a shared [JuiceFS](https://juicefs.com/) volume. An administrator assigns roles. Each role grants read-only or read/write access to directories. A trusted Linux worker enforces these grants with gVisor and cgroups v2. The worker applies the grants when a developer mounts a project or an agent runs a task.
 
 <Aside type="caution" title="Early prototype">
 	The prototype includes SSH authentication, project memberships, directory roles,
@@ -49,7 +49,7 @@ swarm-fs adds an authorization layer in front of a shared [JuiceFS](https://juic
 		[Local admin dashboard](/swarm-fs/admin/dashboard/)
 	</Card>
 	<Card title="Run an agent" icon="rocket">
-		Run agent code inside the worker's Bubblewrap sandbox with cgroup limits.
+		Run agent code inside the worker's gVisor sandbox with cgroup limits.
 		[Agent execution](/swarm-fs/agents/run/)
 	</Card>
 	<Card title="Browse the reference" icon="list-format">

@@ -5,7 +5,8 @@
   "MaxSessionSeconds": 3600,
   "MaxConnections": 64,
   "Runner": {
-    "Executable": "/usr/bin/bwrap",
+    "Type": "gvisor",
+    "Executable": "/usr/local/bin/runsc",
     "CgroupParent": "/sys/fs/cgroup/juicefs-agents"
   },
   "Users": {
@@ -41,7 +42,7 @@
       },
       "Limits": {
         "MemoryBytes": 536870912,
-        "PIDs": 64,
+        "PIDs": 256,
         "CPUQuota": 100000
       },
       "Roles": {

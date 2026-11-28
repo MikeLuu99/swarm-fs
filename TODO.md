@@ -94,7 +94,8 @@ milestone before the SDK; evaluate client and multi-worker caching later. See th
 - [x] Optional persistent private agent state, preserved across new sandbox sessions.
 - [ ] Automated agent orchestration, file conflict resolution, and review/merge workflows.
 - [ ] Remote sandboxed execution with prepared dependency environments.
-- [ ] gVisor backend assessment for arbitrary code on shared company workers.
+- [x] gVisor OCI runner, shared JuiceFS grants, lifecycle tests, and local latency comparison.
+- [ ] Validate gVisor on production worker hardware and benchmark Neon/R2 workloads; assess shared-mount syscall compatibility.
 
 Current mounting instructions: [Linux](docs/mount.md#linux-client),
 [macOS](docs/mount.md#macos-client), and [local Docker / OrbStack hosting](docs/local-docker.md).

@@ -1,0 +1,59 @@
+{
+  "date": "2026-11-28",
+  "host_cpu": "Apple M4",
+  "host_os": "macOS 15.7.2 (Darwin 24.6.0)",
+  "linux_kernel": "7.2.12-orbstack-00394-gbecdd6130068",
+  "architecture": "arm64",
+  "visible_vm_cpus": 10,
+  "docker_engine": "29.8.2",
+  "build_go": "go1.26.1",
+  "runsc": "release-20261123.1",
+  "platform": "systrap",
+  "bubblewrap": "0.8.0-2+deb12u1",
+  "juicefs": "v0.0.0-20261127073110-e942619d8d66",
+  "storage": "existing dev JuiceFS volume; Neon PostgreSQL metadata and Cloudflare R2 S3 objects; active mount format verified",
+  "network": "trusted JuiceFS client has outbound provider access; SSH/SFTP over container loopback; task networks disabled",
+  "per_sandbox_limits": {
+    "memory_bytes": 536870912,
+    "host_pids": 256,
+    "cpu_quota_us": 100000,
+    "cpu_period_us": 100000
+  },
+  "measurement_order": [
+    "bubblewrap",
+    "gvisor"
+  ],
+  "warmups_per_operation": 3,
+  "samples_per_operation": 30,
+  "background_sessions": "two persistent authorized SFTP sessions per backend",
+  "p95": "nearest rank, ceil(0.95*n); median averages the two middle observations",
+  "cancellation_single_observation_ms": {
+    "bubblewrap": 638.006,
+    "gvisor": 234.65
+  },
+  "caveats": [
+    "single shared developer VM, not a dedicated performance host",
+    "sequential backends, Bubblewrap first; no randomized repeat runs",
+    "no cold Neon wakeup, WAN SSH, production contention or large-file sandbox throughput benchmark",
+    "fresh-client 8 MiB readback runs outside the task sandbox; warm 4 KiB SFTP reads are cache-assisted",
+    "remote-only deadlines extended for network I/O; local deadlines unchanged"
+  ],
+  "cloud_client": {
+    "read_cache_mib": 64,
+    "buffer_mib": 16,
+    "max_readahead_mib": 0,
+    "prefetch": 0,
+    "writeback": false,
+    "open_cache_seconds": 0
+  },
+  "sandbox_boundary_seconds": {
+    "bubblewrap": 103.15,
+    "gvisor": 122.93,
+    "total": 226.09
+  },
+  "ssh_sftp_sshfs_and_latency_seconds": 1355.83,
+  "fresh_client_persistence_verified": true,
+  "test_namespace_removed": true,
+  "original_gateway_healthy": true,
+  "provider_regions": "not recorded; results include the measured developer-worker-to-provider network path"
+}

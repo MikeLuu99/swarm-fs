@@ -80,4 +80,5 @@ JuiceFS stores internal chunks in R2. Those objects are not the filesystem's log
 - [ ] SSO, delegated administrators, and remotely shared administration.
 - [ ] Agent collaboration, write coordination, and review/merge workflows.
 - [ ] Remote sandboxed execution with prepared dependency environments.
-- [ ] gVisor backend assessment for arbitrary code on shared company workers.
+- [x] gVisor OCI runner, shared JuiceFS grants, lifecycle tests, and local latency comparison.
+- [ ] Validate gVisor on production worker hardware and benchmark Neon/R2 workloads; assess shared-mount syscall compatibility.

@@ -14,7 +14,7 @@ Developer laptop                     Trusted Linux worker
          │                               │  config re-read every 2s → revoke
          └────────── SSH/SFTP ────────────┤
                                           ├─ SFTP worker (os.Root per grant)
-                                          ├─ Bubblewrap runner (no network, cgroups)
+                                          ├─ gVisor runner (no network, cgroups)
                                           └─ granted subdirectories of a JuiceFS mount
                                                      │
                                     PostgreSQL metadata + Cloudflare R2 objects
@@ -64,7 +64,7 @@ The runner rejects sources that expose `.control` or `.jfs.control`. It also rej
 | Component | Responsibility |
 | --- | --- |
 | Agent controller | Authentication, roles, directory grants, task scheduling |
-| Sandbox runner | Bubblewrap, namespaces, limits, process lifecycle |
+| Sandbox runner | gVisor, namespaces, limits, process lifecycle |
 | JuiceFS executable | FUSE filesystem, metadata transactions, object operations |
 | PostgreSQL | JuiceFS metadata persistence |
 | Cloudflare R2 | JuiceFS object persistence |
