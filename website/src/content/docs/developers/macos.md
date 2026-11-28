@@ -20,7 +20,7 @@ Enable **macFUSE** under **System Settings → General → Login Items & Extensi
 
 ## Authenticate and mount
 
-Your admin supplies the gateway address, username, project, and host public key. See the [shared setup](/anton-fs/developers/mount/#shared-setup-cli-identity-and-login) for key and profile details. Run as your normal user, without `sudo`:
+Your admin supplies the gateway address, username, project, and host public key. See the [shared setup](/swarm-file-system/developers/mount/#shared-setup-cli-identity-and-login) for key and profile details. Run as your normal user, without `sudo`:
 
 ```sh
 bin/anton-fs login -server fs.company.com:2222 -user alice \
@@ -40,7 +40,7 @@ Leave the directory and close open files, then run:
 
 ```sh
 cd ~
-/absolute/path/to/anton-fs/bin/anton-fs unmount "$HOME/acme"
+/absolute/path/to/swarm-file-system/bin/anton-fs unmount "$HOME/acme"
 ```
 
 ## Troubleshooting

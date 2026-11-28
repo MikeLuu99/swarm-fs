@@ -3,7 +3,7 @@ title: Deploy to Fly.io
 description: Deploy the SSH/SFTP gateway and sandbox worker from a GitHub connection.
 ---
 
-This deploys the SSH/SFTP gateway and its Linux sandbox worker. PostgreSQL and R2 remain external services. Developers connect to port **2222** using the anton-fs CLI or SFTP; there is no HTTP website or admin dashboard yet.
+This deploys the SSH/SFTP gateway and its Linux sandbox worker. PostgreSQL and R2 remain external services. Developers connect to port **2222** using the swarm-file-system CLI or SFTP; there is no HTTP website or admin dashboard yet.
 
 :::caution[Compatibility status]
 The hosted image is tested in a privileged Linux container, including read-back of existing PostgreSQL/R2 files and denial of out-of-role operations. It has not been verified on a real Fly Machine. Startup checks the Machine's capabilities before connecting to cloud storage or serving users.
@@ -13,9 +13,9 @@ Fly's guest cgroup configuration must expose writable **cgroup v2** with `cpu`, 
 
 ## 1. Prepare storage and identities
 
-Use an **existing, initialized** PostgreSQL/R2 JuiceFS volume. See the [storage setup](/anton-fs/admin/storage/) if you have not initialized one. Deployment never formats or migrates your cloud volume and never substitutes demo storage.
+Use an **existing, initialized** PostgreSQL/R2 JuiceFS volume. See the [storage setup](/swarm-file-system/admin/storage/) if you have not initialized one. Deployment never formats or migrates your cloud volume and never substitutes demo storage.
 
-Prepare a gateway JSON based on [the example](https://github.com/MikeLuu99/anton-fs/blob/main/config/gateway.example.json):
+Prepare a gateway JSON based on [the example](https://github.com/MikeLuu99/swarm-file-system/blob/main/config/gateway.example.json):
 
 - Replace each user's placeholder with their SSH **public** key.
 - Assign project memberships and directory roles.
@@ -50,9 +50,9 @@ This creates `bin/fly-deploy/` with directory mode `700` and files mode `600`. I
 
    | Fly app secret | Decoded file on the Machine |
    | --- | --- |
-   | `ANTONFS_STORAGE_ENV` | `/run/anton-fs/storage.env` |
-   | `ANTONFS_GATEWAY_CONFIG` | `/run/anton-fs/gateway.json` |
-   | `ANTONFS_SSH_HOST_KEY` | `/run/anton-fs/host_key` |
+   | `ANTONFS_STORAGE_ENV` | `/run/swarm-file-system/storage.env` |
+   | `ANTONFS_GATEWAY_CONFIG` | `/run/swarm-file-system/gateway.json` |
+   | `ANTONFS_SSH_HOST_KEY` | `/run/swarm-file-system/host_key` |
 
 5. Deploy or redeploy after saving all three secrets. If launch starts before secrets can be entered, the first attempt will fail closed; add the secrets and redeploy. Enable deploy-on-push if desired.
 6. Check Machines/scale and keep **one** running Machine for this prototype. `min_machines_running` does not cap the Machine count; Fly may initially create more than one. Autostop is disabled to preserve active mount sessions.
@@ -65,10 +65,10 @@ Logs must report:
 
 ```text
 Worker preflight passed: FUSE, Bubblewrap, cgroup v2, clone3, and cleanup.
-anton-fs gateway listening on [::]:2222
+swarm-file-system gateway listening on [::]:2222
 ```
 
-Before serving, the worker probes a disposable **local** SQLite/file-backed FUSE volume, runs a sandbox with actual resource controls, then unmounts the probe. It then mounts your existing PostgreSQL/R2 volume with `--no-internal`. The gateway starts only after that mount is ready. Loss of either required process stops the worker. Cloud mount logs remain in `/run/anton-fs/juicefs.log` on the Machine; do not paste them publicly.
+Before serving, the worker probes a disposable **local** SQLite/file-backed FUSE volume, runs a sandbox with actual resource controls, then unmounts the probe. It then mounts your existing PostgreSQL/R2 volume with `--no-internal`. The gateway starts only after that mount is ready. Loss of either required process stops the worker. Cloud mount logs remain in `/run/swarm-file-system/juicefs.log` on the Machine; do not paste them publicly.
 
 For IPv4 clients, allocate a **dedicated IPv4** address for the app in Fly's networking/IP settings. Raw SSH cannot use Fly's shared IPv4 HTTP/TLS routing. Keep the port's handlers empty: adding HTTP, TLS termination, or PROXY protocol will break this SSH server. Dedicated IPv4 and the running Machine incur Fly charges.
 
@@ -89,7 +89,7 @@ bin/anton-fs projects
 bin/anton-fs mount acme ~/anton-workspace
 ```
 
-Use the actual project name and a local empty mountpoint. macOS mounts still require macFUSE and SSHFS; [client setup and plain SFTP](/anton-fs/developers/mount/) cover both. Clients never need the PostgreSQL or R2 credentials. Verify both an allowed operation and a denied operation before onboarding more users.
+Use the actual project name and a local empty mountpoint. macOS mounts still require macFUSE and SSHFS; [client setup and plain SFTP](/swarm-file-system/developers/mount/) cover both. Clients never need the PostgreSQL or R2 credentials. Verify both an allowed operation and a denied operation before onboarding more users.
 
 ## Updates and local checks
 

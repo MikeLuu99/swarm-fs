@@ -16,7 +16,7 @@ For other distributions, install the equivalent packages. `/dev/fuse` must be av
 
 ## Authenticate and mount
 
-Your admin supplies the gateway address, username, project, and host public key. See the [shared setup](/anton-fs/developers/mount/#shared-setup-cli-identity-and-login) for key and profile details.
+Your admin supplies the gateway address, username, project, and host public key. See the [shared setup](/swarm-file-system/developers/mount/#shared-setup-cli-identity-and-login) for key and profile details.
 
 ```sh
 bin/anton-fs login -server fs.company.com:2222 -user alice \
@@ -41,10 +41,10 @@ First leave the mounted directory and close open files, then run:
 
 ```sh
 cd ~
-/absolute/path/to/anton-fs/bin/anton-fs unmount "$HOME/acme"
+/absolute/path/to/swarm-file-system/bin/anton-fs unmount "$HOME/acme"
 ```
 
-If the mount is busy, close terminals and editor windows using the mount, then retry. Never delete the mountpoint to unmount it. See [troubleshooting](/anton-fs/developers/troubleshooting/) for the full table.
+If the mount is busy, close terminals and editor windows using the mount, then retry. Never delete the mountpoint to unmount it. See [troubleshooting](/swarm-file-system/developers/troubleshooting/) for the full table.
 
 ## Verification
 

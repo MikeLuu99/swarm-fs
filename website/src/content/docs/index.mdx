@@ -1,22 +1,22 @@
 ---
-title: anton-fs
+title: swarm-file-system
 description: An RBAC filesystem for teams and AI agents, built on JuiceFS.
 template: splash
 hero:
   tagline: Give each user and agent a controlled, role-scoped view of one shared filesystem.
   actions:
     - text: Get started
-      link: /anton-fs/getting-started/introduction/
+      link: /swarm-file-system/getting-started/introduction/
       icon: right-arrow
     - text: View on GitHub
-      link: https://github.com/MikeLuu99/anton-fs
+      link: https://github.com/MikeLuu99/swarm-file-system
       icon: external
       variant: minimal
 ---
 
 import { Card, CardGrid, LinkCard, Aside } from '@astrojs/starlight/components';
 
-anton-fs puts an authorization layer in front of a shared [JuiceFS](https://juicefs.com/) volume. An administrator assigns roles that grant read-only or read/write access to directories. A trusted Linux worker enforces those grants with Bubblewrap and cgroups v2 when a developer mounts a project or an agent runs a task.
+swarm-file-system puts an authorization layer in front of a shared [JuiceFS](https://juicefs.com/) volume. An administrator assigns roles that grant read-only or read/write access to directories. A trusted Linux worker enforces those grants with Bubblewrap and cgroups v2 when a developer mounts a project or an agent runs a task.
 
 <Aside type="caution" title="Early prototype">
 	SSH authentication, project memberships, directory roles, local mounts, sandboxed
@@ -29,27 +29,27 @@ anton-fs puts an authorization layer in front of a shared [JuiceFS](https://juic
 <CardGrid stagger>
 	<Card title="Understand the model" icon="open-book">
 		Learn how roles become directory grants, and where the trust boundary sits.
-		[Introduction](/anton-fs/getting-started/introduction/)
+		[Introduction](/swarm-file-system/getting-started/introduction/)
 	</Card>
 	<Card title="Set up storage" icon="database">
 		Connect a JuiceFS volume backed by PostgreSQL metadata and Cloudflare R2.
-		[Storage guide](/anton-fs/admin/storage/)
+		[Storage guide](/swarm-file-system/admin/storage/)
 	</Card>
 	<Card title="Prepare a gateway" icon="server">
 		Generate a host key, configure users and projects, and start the SSH/SFTP service.
-		[Gateway setup](/anton-fs/admin/gateway/)
+		[Gateway setup](/swarm-file-system/admin/gateway/)
 	</Card>
 	<Card title="Mount a project" icon="laptop">
 		Sign in from Linux or macOS and mount only the directories your role grants.
-		[Developer guide](/anton-fs/developers/mount/)
+		[Developer guide](/swarm-file-system/developers/mount/)
 	</Card>
 	<Card title="Run an agent" icon="rocket">
 		Execute agent code inside the worker's Bubblewrap sandbox with cgroup limits.
-		[Agent execution](/anton-fs/agents/run/)
+		[Agent execution](/swarm-file-system/agents/run/)
 	</Card>
 	<Card title="Browse the reference" icon="list-format">
 		Commands, configuration fields, filesystem semantics, and the roadmap.
-		[Reference](/anton-fs/reference/cli/)
+		[Reference](/swarm-file-system/reference/cli/)
 	</Card>
 </CardGrid>
 
@@ -59,17 +59,17 @@ The roadmap targets the same role-scoped filesystem through four access methods.
 
 | Method | Purpose | Status |
 | --- | --- | --- |
-| **anton-fs CLI** | A local filesystem for your application. | Prototype on Linux and macOS. |
-| **anton-fs SDK** | Read files directly from your application. | Planned. |
+| **swarm-file-system CLI** | A local filesystem for your application. | Prototype on Linux and macOS. |
+| **swarm-file-system SDK** | Read files directly from your application. | Planned. |
 | **Kubernetes CSI** | Persistent volumes for your cluster. | Planned. |
 | **S3 API** | Connect with an SDK or the AWS CLI. | Planned. |
 
-See the [roadmap](/anton-fs/reference/roadmap/) for milestones and remaining work.
+See the [roadmap](/swarm-file-system/reference/roadmap/) for milestones and remaining work.
 
 ## Learn more
 
 <CardGrid>
-	<LinkCard title="How access control works" href="/anton-fs/getting-started/how-it-works/" description="Architecture, role grants, and the enforcement boundary." />
-	<LinkCard title="Build and test" href="/anton-fs/getting-started/build-and-test/" description="Build the CLI and run the disposable Linux boundary tests." />
-	<LinkCard title="Configuration reference" href="/anton-fs/reference/configuration/" description="Every field in gateway.json, policy.json, and the storage environment." />
+	<LinkCard title="How access control works" href="/swarm-file-system/getting-started/how-it-works/" description="Architecture, role grants, and the enforcement boundary." />
+	<LinkCard title="Build and test" href="/swarm-file-system/getting-started/build-and-test/" description="Build the CLI and run the disposable Linux boundary tests." />
+	<LinkCard title="Configuration reference" href="/swarm-file-system/reference/configuration/" description="Every field in gateway.json, policy.json, and the storage environment." />
 </CardGrid>

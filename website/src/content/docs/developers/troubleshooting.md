@@ -27,7 +27,7 @@ This is an SFTP filesystem view, not complete POSIX parity with a native JuiceFS
 
 Directory creation uses the worker's default mode. The client disables metadata caching and uses synchronous writes, but network latency and application caching still affect collaboration. Requests that reassert a file's exact existing owner/group are accepted as no-ops on Unix workers, allowing macOS FSKit to finish creation. Actual ownership changes remain rejected.
 
-See the [full semantics reference](/anton-fs/reference/filesystem-semantics/) for details.
+See the [full semantics reference](/swarm-file-system/reference/filesystem-semantics/) for details.
 
 ## Agent boundaries
 

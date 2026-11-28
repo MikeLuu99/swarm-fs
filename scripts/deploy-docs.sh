@@ -23,11 +23,11 @@ unset GIT_INDEX_FILE
 
 if git -C "$repo_root" show-ref --verify --quiet refs/heads/gh-pages; then
 	parent="$(git -C "$repo_root" rev-parse refs/heads/gh-pages)"
-	commit="$(git -C "$repo_root" commit-tree "$tree" -p "$parent" -m 'Deploy anton-fs docs website')"
+	commit="$(git -C "$repo_root" commit-tree "$tree" -p "$parent" -m 'Deploy swarm-file-system docs website')"
 else
-	commit="$(git -C "$repo_root" commit-tree "$tree" -m 'Deploy anton-fs docs website')"
+	commit="$(git -C "$repo_root" commit-tree "$tree" -m 'Deploy swarm-file-system docs website')"
 fi
 git -C "$repo_root" update-ref refs/heads/gh-pages "$commit"
 git -C "$repo_root" push --force origin refs/heads/gh-pages:refs/heads/gh-pages
 
-echo "Docs deployed to https://mikeluu99.github.io/anton-fs/"
+echo "Docs deployed to https://mikeluu99.github.io/swarm-file-system/"

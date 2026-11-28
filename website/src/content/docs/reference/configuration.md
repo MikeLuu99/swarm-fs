@@ -10,7 +10,7 @@ All configuration is administrator-owned. Tasks and clients cannot supply roles,
 ```json title="config/gateway.example.json"
 {
   "Listen": "127.0.0.1:2222",
-  "HostKeyFile": "/etc/anton-fs/ssh_host_ed25519_key",
+  "HostKeyFile": "/etc/swarm-file-system/ssh_host_ed25519_key",
   "WorkerExecutable": "/usr/local/bin/anton-fs",
   "MaxSessionSeconds": 3600,
   "MaxConnections": 64,
@@ -98,4 +98,4 @@ The helper reads the environment file only when passed its absolute path. Keep i
 | `JUICEFS_MOUNTPOINT` | Worker mountpoint, e.g. `/srv/juicefs`. |
 | `JUICEFS_CACHE_DIR` | Cache directory outside the mount, e.g. `/var/cache/anton-fs`. |
 
-Changing `.env` does not migrate an existing volume or replace the bucket configuration stored in its metadata. See the [storage guide](/anton-fs/admin/storage/) for `check`, `format-new`, and `mount`.
+Changing `.env` does not migrate an existing volume or replace the bucket configuration stored in its metadata. See the [storage guide](/swarm-file-system/admin/storage/) for `check`, `format-new`, and `mount`.

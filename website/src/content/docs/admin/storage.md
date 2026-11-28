@@ -72,7 +72,7 @@ make worker-build
 make worker-check
 ```
 
-`worker-check` mounts the root `.env` read-only and runs the check in the container, where `/usr/local/bin/juicefs` is installed. This also works from macOS with a Linux Docker VM. The worker image includes anton-fs, Bubblewrap, and FUSE tools; its default check requests no special privileges and performs no remote writes.
+`worker-check` mounts the root `.env` read-only and runs the check in the container, where `/usr/local/bin/juicefs` is installed. This also works from macOS with a Linux Docker VM. The worker image includes swarm-file-system, Bubblewrap, and FUSE tools; its default check requests no special privileges and performs no remote writes.
 
 `check` validates local settings and verifies that the executable advertises `--no-internal`. It does not connect to PostgreSQL or R2, initialize a volume, or prove cloud connectivity. The binary must include both `postgres` and `s3`; a minimal build compiled with `nopg` is unsuitable.
 
@@ -98,8 +98,8 @@ The mount always includes `--no-internal --backup-meta 0` and an external cache 
 
 ## Prepare the sandbox and gateway
 
-1. Follow the [worker provisioning guide](/anton-fs/agents/sandbox/#worker-requirements) to prepare the runtime and delegated cgroup parent.
-2. Follow the [gateway setup guide](/anton-fs/admin/gateway/) to generate a host key and copy the example configuration.
+1. Follow the [worker provisioning guide](/swarm-file-system/agents/sandbox/#worker-requirements) to prepare the runtime and delegated cgroup parent.
+2. Follow the [gateway setup guide](/swarm-file-system/admin/gateway/) to generate a host key and copy the example configuration.
 3. Create the source directories as the controller user. With the example layout:
 
    | Purpose | Path |
@@ -122,7 +122,7 @@ Grant subdirectories, never the JuiceFS volume root. Keep grant roots and their 
 | `format-new` with a real cloud configuration | JuiceFS initialization in the selected database and bucket |
 | File writes through a gateway serving the real cloud mount | Metadata in PostgreSQL; file data in JuiceFS objects in R2 |
 
-In **Neon**, look for JuiceFS-managed metadata tables in the configured database. The text of a file is not stored as an application document row. In **R2**, expect JuiceFS objects and blocks, not a plain `frontend/hello.txt` object matching the filesystem path. Read files through JuiceFS or the anton-fs gateway.
+In **Neon**, look for JuiceFS-managed metadata tables in the configured database. The text of a file is not stored as an application document row. In **R2**, expect JuiceFS objects and blocks, not a plain `frontend/hello.txt` object matching the filesystem path. Read files through JuiceFS or the swarm-file-system gateway.
 
 If the cloud services remain empty, first confirm which filesystem is mounted under the gateway's project `Root`. A local SQLite/file demo can have the same project names and roles as the cloud setup while using entirely separate data. Temporary helpers under `bin/mac-demo/`, if present, are Git-ignored and are not part of a fresh checkout.
 

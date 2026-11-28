@@ -12,11 +12,11 @@ bin/anton-fs -config config/policy.example.json -agent frontend-agent -- \
   /usr/local/bin/python3 -c 'from pathlib import Path; Path("/output/result").write_text("done")'
 ```
 
-The operator selects the identity. `-agent` is not authentication and must not be exposed to untrusted users as a way to choose their permissions. See the [sandbox boundary](/anton-fs/agents/sandbox/) for the enforcement details.
+The operator selects the identity. `-agent` is not authentication and must not be exposed to untrusted users as a way to choose their permissions. See the [sandbox boundary](/swarm-file-system/agents/sandbox/) for the enforcement details.
 
 ## Launch two agents
 
-First use the [storage setup](/anton-fs/admin/storage/) to prepare the shared worker mount. Mount JuiceFS once on the worker at `/srv/juicefs`, using a binary supporting **`--no-internal`**. `--hide-internal` only changes directory listings and is insufficient.
+First use the [storage setup](/swarm-file-system/admin/storage/) to prepare the shared worker mount. Mount JuiceFS once on the worker at `/srv/juicefs`, using a binary supporting **`--no-internal`**. `--hide-internal` only changes directory listings and is insufficient.
 
 :::danger[Do not grant the mount root]
 JuiceFS exposes `.control` inside every directory; its inode-based operations bypass scoped path views. The runner rejects sources exposing `.control` or `.jfs.control`, and rejects a grant of the mount root where the internal `.config` remains available. Grant only subdirectories of the mounted volume.
@@ -51,7 +51,7 @@ Each invocation prints its run directory on stderr and preserves it for review. 
 
 The local task launcher is an operator tool, not an authentication service. In a service, derive the agent identity from authenticated controller state. Tasks must not select `-agent`, edit policy, invoke the host launcher, or submit their own `Spec`.
 
-File tools and MCP subprocesses should execute through the same `Runner`; direct file operations in the trusted service need separate authorization. The [mount gateway](/anton-fs/admin/gateway/) authenticates SSH users and runs its SFTP worker through `RunWithInput`, which connects an explicit protocol stream to stdin. Ordinary command runs continue to receive no stdin.
+File tools and MCP subprocesses should execute through the same `Runner`; direct file operations in the trusted service need separate authorization. The [mount gateway](/swarm-file-system/admin/gateway/) authenticates SSH users and runs its SFTP worker through `RunWithInput`, which connects an explicit protocol stream to stdin. Ordinary command runs continue to receive no stdin.
 
 ## What is planned
 

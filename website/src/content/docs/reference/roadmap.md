@@ -3,13 +3,13 @@ title: Roadmap
 description: The four connection methods and proposed milestone order.
 ---
 
-anton-fs will provide **four ways to connect to the same RBAC filesystem**. This is a proposed milestone order, not a dated delivery commitment.
+swarm-file-system will provide **four ways to connect to the same RBAC filesystem**. This is a proposed milestone order, not a dated delivery commitment.
 
 | Milestone | Connection method | User experience | Current status |
 | --- | --- | --- | --- |
-| 1 — current | **anton-fs CLI** | A local filesystem for your application. | Prototype on Linux and macOS through SSH/SFTP + SSHFS. |
-| 2 — next | **anton-fs SDK** | Read files directly from your application. | Planned; no public application SDK/API yet. |
-| 3 | **Kubernetes CSI** | Persistent volumes for your cluster. | Planned; no anton-fs CSI integration yet. |
+| 1 — current | **swarm-file-system CLI** | A local filesystem for your application. | Prototype on Linux and macOS through SSH/SFTP + SSHFS. |
+| 2 — next | **swarm-file-system SDK** | Read files directly from your application. | Planned; no public application SDK/API yet. |
+| 3 | **Kubernetes CSI** | Persistent volumes for your cluster. | Planned; no swarm-file-system CSI integration yet. |
 | 4 | **S3 API** | Connect with an SDK or the AWS CLI. | Planned; no RBAC-aware S3 endpoint yet. |
 
 ## Milestone 1: CLI mounts
