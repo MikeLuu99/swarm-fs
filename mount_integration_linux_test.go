@@ -1,0 +1,294 @@
+/*
+ * JuiceFS, Copyright 2026 Juicedata, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package main
+
+import (
+	"context"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+	"testing"
+	"time"
+
+	"anton-fs/internal/mountclient"
+	"github.com/pkg/sftp"
+	"golang.org/x/crypto/ssh"
+)
+
+func TestMountGatewayIntegration(t *testing.T) {
+	if os.Getenv("SANDBOX_INTEGRATION") != "1" {
+		t.Skip("requires disposable Linux FUSE/cgroup test worker")
+	}
+	f := newGatewayFixture(t)
+	p := f.config.Projects["acme"]
+	base, err := os.MkdirTemp(os.Getenv("SANDBOX_DATA_PARENT"), "anton-fs-mount-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(base); err != nil {
+			t.Error(err)
+		}
+	})
+	p.Root, p.RunsRoot = filepath.Join(base, "data"), filepath.Join(base, "runs")
+	for _, dir := range []string{p.Root + "/frontend", p.Root + "/backend", p.RunsRoot} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, dir := range []string{"proc", "dev", "tmp", "work", "output", "project/frontend", "project/backend", "usr/local/bin"} {
+		if err := os.MkdirAll(filepath.Join(p.RuntimeRoot, dir), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	worker, err := os.ReadFile(os.Getenv("ANTONFS_TEST_BINARY"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(p.RuntimeRoot, "usr/local/bin/anton-fs"), worker, 0755); err != nil {
+		t.Fatal(err)
+	}
+	group, err := os.MkdirTemp(os.Getenv("SANDBOX_CGROUP_PARENT"), "anton-fs-mount-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Remove(group); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := os.WriteFile(filepath.Join(group, "cgroup.subtree_control"), []byte("+cpu +memory +pids"), 0); err != nil {
+		t.Fatal(err)
+	}
+	f.config.Runner.CgroupParent = group
+	f.config.Projects["acme"] = p
+	f.save(t)
+	f.start(t)
+	connect := func(user string, key ssh.Signer) (*ssh.Client, *sftp.Client) {
+		t.Helper()
+		c, err := f.dial(user+"+acme", key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := sftp.NewClient(c)
+		if err != nil {
+			c.Close()
+			t.Fatal(err)
+		}
+		return c, s
+	}
+	alice, front := connect("alice", f.alice)
+	defer alice.Close()
+	defer front.Close()
+	bob, back := connect("bob", f.bob)
+	defer bob.Close()
+	defer back.Close()
+	write := func(c *sftp.Client, name, text string) error {
+		file, err := c.Create(name)
+		if err != nil {
+			return err
+		}
+		_, err = io.WriteString(file, text)
+		closeErr := file.Close()
+		if err != nil {
+			return err
+		}
+		return closeErr
+	}
+	if err := write(front, "/frontend/source", "frontend"); err != nil {
+		t.Fatal(err)
+	}
+	if err := front.Rename("/frontend/source", "/frontend/staged"); err != nil {
+		t.Fatal(err)
+	}
+	if err := front.Rename("/frontend/staged", "/frontend/source"); err != nil {
+		t.Fatal(err)
+	}
+	if err := write(back, "/backend/secret", "backend"); err != nil {
+		t.Fatal(err)
+	}
+	if err := write(back, "/frontend/forbidden", "wrong"); err == nil {
+		t.Fatal("read-only write succeeded")
+	}
+	if err := back.Chmod("/frontend/source", 0777); err == nil {
+		t.Fatal("read-only chmod succeeded")
+	}
+	if err := back.Remove("/frontend/source"); err == nil {
+		t.Fatal("read-only remove succeeded")
+	}
+	if _, err := front.Stat("/backend"); err == nil {
+		t.Fatal("ungranted directory exposed")
+	}
+	if _, err := front.Open("/etc/passwd"); err == nil {
+		t.Fatal("runtime exported")
+	}
+	if err := os.Symlink("../backend/secret", filepath.Join(p.Root, "frontend", "escape")); err != nil {
+		t.Fatal(err)
+	}
+	if file, err := front.Open("/frontend/escape"); err == nil {
+		file.Close()
+		t.Fatal("symlink escaped granted directory")
+	}
+	readable, err := back.Open("/frontend/source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(readable)
+	readable.Close()
+	if err != nil || string(data) != "frontend" {
+		t.Fatalf("shared read: %q %v", data, err)
+	}
+
+	profile := mountclient.Profile{Server: f.address, User: "alice", IdentityFile: f.aliceKeyFile, HostKey: string(ssh.MarshalAuthorizedKey(f.host.PublicKey()))}
+	for _, stop := range []string{"unmount", "cancel"} {
+		t.Run("sshfs-"+stop, func(t *testing.T) {
+			mountpoint := filepath.Join(f.dir, "mount-"+stop)
+			stderr, err := os.CreateTemp(f.dir, "sshfs-log-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stderr.Close()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { done <- mountclient.Mount(ctx, profile, "acme", mountpoint, io.Discard, stderr) }()
+			finished := false
+			defer func() {
+				cancel()
+				if !finished {
+					select {
+					case <-done:
+					case <-time.After(15 * time.Second):
+						t.Error("SSHFS did not stop")
+					}
+				}
+			}()
+			deadline := time.Now().Add(15 * time.Second)
+			for {
+				if _, err := os.Stat(filepath.Join(mountpoint, "frontend/source")); err == nil {
+					break
+				}
+				select {
+				case err := <-done:
+					finished = true
+					log, _ := os.ReadFile(stderr.Name())
+					t.Fatalf("SSHFS mount failed: %v\n%s", err, log)
+				default:
+				}
+				if time.Now().After(deadline) {
+					log, _ := os.ReadFile(stderr.Name())
+					t.Fatalf("mount not ready: %s", log)
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			if err := os.WriteFile(filepath.Join(mountpoint, "frontend/local"), []byte("from local mount"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			info, err := os.Stat(filepath.Join(mountpoint, "frontend/local"))
+			if err != nil || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) {
+				t.Fatalf("mount ownership was not mapped to the local user: %v %v", info, err)
+			}
+			if data, err := os.ReadFile(filepath.Join(p.Root, "frontend/local")); err != nil || string(data) != "from local mount" {
+				t.Fatalf("mount write not visible: %q %v", data, err)
+			}
+			if _, err := os.Stat(filepath.Join(mountpoint, "backend")); err == nil {
+				t.Fatal("local mount exposed backend")
+			}
+			if stop == "unmount" {
+				repo := filepath.Join(mountpoint, "frontend", "repo")
+				if err := os.Mkdir(repo, 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("mount smoke test\n"), 0644); err != nil {
+					t.Fatal(err)
+				}
+				for _, args := range [][]string{
+					{"init", "--quiet", repo},
+					{"-C", repo, "add", "README.md"},
+					{"-C", repo, "-c", "user.name=Mount Test", "-c", "user.email=mount@example.invalid", "commit", "--quiet", "-m", "mount smoke test"},
+					{"-C", repo, "status", "--porcelain"},
+				} {
+					if output, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+						t.Fatalf("Git on mount: %v\n%s", err, output)
+					}
+				}
+			}
+			if stop == "unmount" {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				if err := mountclient.Unmount(ctx, mountpoint, stderr); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				cancel()
+			}
+			select {
+			case err := <-done:
+				finished = true
+				if stop == "unmount" && err != nil {
+					log, _ := os.ReadFile(stderr.Name())
+					t.Fatalf("unmount: %v %s", err, log)
+				}
+			case <-time.After(15 * time.Second):
+				t.Fatal("mount process survived unmount/cancellation")
+			}
+		})
+	}
+
+	// Revocation must close a live protocol handle and reclaim its task cgroup.
+	handle, err := front.Open("/frontend/source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer handle.Close()
+	delete(f.config.Users, "alice")
+	f.save(t)
+	revoked := make(chan error, 1)
+	go func() { revoked <- alice.Wait() }()
+	select {
+	case <-revoked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("active mount session survived revocation")
+	}
+	if _, err := handle.Read(make([]byte, 1)); err == nil {
+		t.Fatal("open remote handle usable after revocation")
+	}
+	back.Close()
+	bob.Close()
+	front.Close()
+	alice.Close()
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		children, err := os.ReadDir(group)
+		if err != nil {
+			t.Fatal(err)
+		}
+		active := false
+		for _, child := range children {
+			active = active || child.IsDir()
+		}
+		if !active {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("session cgroups were not reclaimed")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}

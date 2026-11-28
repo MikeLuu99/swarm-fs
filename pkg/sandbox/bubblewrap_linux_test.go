@@ -1,0 +1,397 @@
+/*
+ * JuiceFS, Copyright 2026 Juicedata, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package sandbox
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestBubblewrapFailsClosed(t *testing.T) {
+	p := testPolicy(t)
+	s, _, err := p.Prepare("alice", []string{"/bin/sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := BubblewrapRunner{Executable: "/bin/echo", CgroupParent: p.RunsRoot}
+	var out bytes.Buffer
+	if err := r.Run(context.Background(), s, &out, &out); err == nil || out.Len() != 0 {
+		t.Fatalf("ran without cgroup v2: %v %q", err, out.String())
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := r.Run(ctx, s, &out, &out); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected canceled context: %v", err)
+	}
+	missing := filepath.Join(p.RunsRoot, "memory.max")
+	if err := writeControl(missing, "1"); err == nil {
+		t.Fatal("missing controller accepted")
+	}
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Fatal("writeControl created a regular file")
+	}
+	for _, name := range []string{".control", ".jfs.control"} {
+		t.Run(name, func(t *testing.T) {
+			p := testPolicy(t)
+			s, _, err := p.Prepare("alice", []string{"/bin/sh"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(s.Mounts[0].Source, name), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.Run(context.Background(), s, &out, &out); err == nil || !strings.Contains(err.Error(), "--no-internal") {
+				t.Fatalf("exposed control file accepted: %v", err)
+			}
+		})
+	}
+}
+
+// Integration tests are opt-in but fail, rather than skip, when enabled on an
+// unsuitable Linux worker. A static BusyBox provides a credential-free runtime.
+func TestBubblewrapIntegration(t *testing.T) {
+	if os.Getenv("SANDBOX_INTEGRATION") != "1" {
+		t.Skip("set SANDBOX_INTEGRATION=1 on a delegated cgroup v2 Linux worker")
+	}
+	parent := os.Getenv("SANDBOX_CGROUP_PARENT")
+	if !filepath.IsAbs(parent) {
+		t.Fatal("SANDBOX_CGROUP_PARENT must be an absolute delegated cgroup v2 path")
+	}
+	group, err := os.MkdirTemp(parent, "juicefs-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Remove(group); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := writeControl(filepath.Join(group, "cgroup.subtree_control"), "+cpu +memory +pids"); err != nil {
+		t.Fatal(err)
+	}
+	r := BubblewrapRunner{Executable: "/usr/bin/bwrap", CgroupParent: group}
+	p := testPolicy(t)
+	if parent := os.Getenv("SANDBOX_DATA_PARENT"); parent != "" {
+		if err := checkJuiceFSControls(parent); err == nil {
+			t.Fatal("SANDBOX_DATA_PARENT must point to a JuiceFS mount root; granting it must be rejected")
+		}
+		base, err := os.MkdirTemp(parent, "juicefs-sandbox-test-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := os.RemoveAll(base); err != nil {
+				t.Error(err)
+			}
+		})
+		p.Root, p.RunsRoot = filepath.Join(base, "data"), filepath.Join(base, "runs")
+		for _, dir := range []string{p.RunsRoot, filepath.Join(p.Root, "memory"), filepath.Join(p.Root, "frontend"), filepath.Join(p.Root, "backend")} {
+			if err := os.MkdirAll(dir, 0755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	busybox, err := os.ReadFile("/bin/busybox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(p.RuntimeRoot, "bin/busybox"), busybox, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, applet := range []string{"sh", "cat", "grep", "mount", "unshare", "sleep", "nc", "id",
+		"mkdir", "rmdir", "cp", "mv", "ln", "chmod", "stat", "truncate", "find", "rm"} {
+		if err := os.Symlink("busybox", filepath.Join(p.RuntimeRoot, "bin", applet)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(file, data string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(data), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(p.Root, "frontend/source"), "frontend")
+	write(filepath.Join(p.Root, "backend/secret"), "backend")
+	write(filepath.Join(p.Root, "memory/note"), "memory")
+	hostSecret := filepath.Join(filepath.Dir(p.Root), "controller-secret")
+	write(hostSecret, "credential")
+	for name, target := range map[string]string{"absolute-escape": hostSecret, "relative-escape": "../backend/secret"} {
+		if err := os.Symlink(target, filepath.Join(p.Root, "frontend", name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("JUICEFS_SECRET", "must-not-leak")
+
+	t.Run("two agents", func(t *testing.T) {
+		listener, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer listener.Close()
+		port := listener.Addr().(*net.TCPAddr).Port
+		common := fmt.Sprintf(`
+set -eu
+test -z "${JUICEFS_SECRET+x}"
+test "$(id -u)" = 1000
+grep -q 'CapEff:[[:space:]]*0000000000000000' /proc/self/status
+grep -q 'NoNewPrivs:[[:space:]]*1' /proc/self/status
+test ! -e %s
+test ! -e /project/frontend/absolute-escape
+test ! -e /sys/fs/cgroup/cgroup.procs
+for dir in /memory /project/frontend /project/backend /work /output; do
+  test ! -e "$dir/.control"
+  test ! -e "$dir/.jfs.control"
+done
+test ! -e /proc/1/root%s
+if nc -w 1 127.0.0.1 %d </dev/null; then exit 20; fi
+if mount -t tmpfs tmpfs /work; then exit 21; fi
+if unshare -Ur /bin/sh -c true; then exit 22; fi
+echo private > /work/file
+echo result > /output/result
+test "$(cat /project/frontend/source)" = frontend
+`, hostSecret, hostSecret, port)
+		alice := common + `
+test ! -e /project/frontend/relative-escape
+test "$(cat /memory/note)" = memory
+if echo bad > /memory/note; then exit 23; fi
+test ! -e /project/backend/secret
+/bin/sh -c 'test ! -e /project/backend/secret; echo alice > /project/frontend/alice'
+test ! -e /work/bob
+echo alice > /work/alice
+`
+		bob := common + `
+test "$(cat /project/frontend/relative-escape)" = backend
+test "$(cat /project/backend/secret)" = backend
+if echo bad > /project/frontend/source; then exit 24; fi
+/bin/sh -c 'echo bob > /project/backend/bob'
+test ! -e /work/alice
+echo bob > /work/bob
+`
+		type result struct {
+			agent, run, output string
+			err                error
+		}
+		results := make(chan result, 2)
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		for agent, script := range map[string]string{"alice": alice, "bob": bob} {
+			s, run, err := p.Prepare(agent, []string{"/bin/sh", "-c", script})
+			if err != nil {
+				t.Fatal(err)
+			}
+			go func() {
+				var out bytes.Buffer
+				err := r.Run(ctx, s, &out, &out)
+				results <- result{agent, run, out.String(), err}
+			}()
+		}
+		for range 2 {
+			res := <-results
+			if res.err != nil {
+				t.Errorf("%s: %v\n%s", res.agent, res.err, res.output)
+			}
+			data, err := os.ReadFile(filepath.Join(res.run, "output/result"))
+			if err != nil || string(data) != "result\n" {
+				t.Errorf("missing output: %q %v", data, err)
+			}
+		}
+		for _, file := range []string{"frontend/alice", "backend/bob"} {
+			if _, err := os.Stat(filepath.Join(p.Root, file)); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+
+	t.Run("filesystem commands", func(t *testing.T) {
+		s, run, err := p.Prepare("alice", []string{"/bin/sh", "-c", `
+set -eu
+dir=/project/frontend/commands
+mkdir -p "$dir/sub"
+printf 'one\ntwo\n' > "$dir/sub/original"
+cp "$dir/sub/original" "$dir/sub/copy"
+mv "$dir/sub/copy" "$dir/sub/renamed"
+printf 'three\n' >> "$dir/sub/renamed"
+test "$(cat "$dir/sub/renamed")" = "$(printf 'one\ntwo\nthree')"
+ln "$dir/sub/renamed" "$dir/sub/hard"
+ln -s renamed "$dir/sub/soft"
+test "$(stat -c %h "$dir/sub/renamed")" = 2
+test "$(cat "$dir/sub/soft")" = "$(cat "$dir/sub/hard")"
+chmod 0400 "$dir/sub/renamed"
+if printf forbidden >> "$dir/sub/renamed"; then exit 30; fi
+chmod 0600 "$dir/sub/renamed"
+truncate -s 3 "$dir/sub/renamed"
+test "$(cat "$dir/sub/hard")" = one
+find "$dir" -name original | grep -q /sub/original
+if cp "$dir/sub/original" /memory/forbidden; then exit 31; fi
+if chmod 0600 /memory/note; then exit 32; fi
+if rm /memory/note; then exit 33; fi
+rm "$dir/sub/original" "$dir/sub/renamed" "$dir/sub/hard" "$dir/sub/soft"
+rmdir "$dir/sub" "$dir"
+echo passed > /output/commands-result
+`})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var out bytes.Buffer
+		if err := r.Run(ctx, s, &out, &out); err != nil {
+			t.Fatalf("filesystem commands: %v\n%s", err, out.String())
+		}
+		data, err := os.ReadFile(filepath.Join(run, "output/commands-result"))
+		if err != nil || string(data) != "passed\n" {
+			t.Fatalf("missing command result: %q %v", data, err)
+		}
+	})
+
+	t.Run("limits and cancellation", func(t *testing.T) {
+		s, run, err := p.Prepare("alice", []string{"/bin/sh", "-c", `
+set -eu
+/bin/sh -c 'while :; do echo alive >> /output/heartbeat; sleep .02; done' &
+echo ready > /output/ready
+wait
+`})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan error, 1)
+		var out bytes.Buffer
+		go func() { done <- r.Run(ctx, s, &out, &out) }()
+		ready := filepath.Join(run, "output/ready")
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			if _, err := os.Stat(ready); err == nil {
+				break
+			}
+			select {
+			case err := <-done:
+				t.Fatalf("task exited before ready: %v %s", err, out.String())
+			default:
+			}
+			if time.Now().After(deadline) {
+				cancel()
+				<-done
+				t.Fatal("task did not become ready")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		groups, err := filepath.Glob(filepath.Join(group, "juicefs-task-*"))
+		if err != nil || len(groups) != 1 {
+			t.Fatalf("expected one cgroup: %v %v", groups, err)
+		}
+		for name, want := range map[string]string{"memory.max": "67108864", "memory.swap.max": "0", "pids.max": "32", "cpu.max": "50000 100000"} {
+			data, err := os.ReadFile(filepath.Join(groups[0], name))
+			if err != nil || strings.TrimSpace(string(data)) != want {
+				t.Errorf("%s: %q %v", name, data, err)
+			}
+		}
+		cancel()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("cancellation: %v %s", err, out.String())
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("cancellation did not stop task")
+		}
+		heartbeat := filepath.Join(run, "output/heartbeat")
+		before, err := os.ReadFile(heartbeat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(100 * time.Millisecond)
+		after, err := os.ReadFile(heartbeat)
+		if err != nil || !bytes.Equal(before, after) {
+			t.Fatal("subprocess survived cancellation")
+		}
+	})
+
+	t.Run("memory enforcement", func(t *testing.T) {
+		s, run, err := p.Prepare("alice", []string{"/bin/sh", "-c", `
+echo started > /output/started
+cat /dev/zero > /tmp/large
+echo escaped > /output/escaped
+`})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		err = r.Run(ctx, s, io.Discard, io.Discard)
+		if err == nil || errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("memory exhaustion was not terminated by the cgroup: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(run, "output/started")); err != nil {
+			t.Fatal("memory test did not start:", err)
+		}
+		if _, err := os.Stat(filepath.Join(run, "output/escaped")); !os.IsNotExist(err) {
+			t.Fatal("task survived memory exhaustion")
+		}
+	})
+
+	t.Run("descendants on normal exit", func(t *testing.T) {
+		s, run, err := p.Prepare("alice", []string{"/bin/sh", "-c", `(sleep .1; echo escaped > /output/escaped) & exit 0`})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := r.Run(ctx, s, io.Discard, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(150 * time.Millisecond)
+		if _, err := os.Stat(filepath.Join(run, "output/escaped")); !os.IsNotExist(err) {
+			t.Fatal("background process survived normal exit")
+		}
+	})
+
+	t.Run("setup and exec failures", func(t *testing.T) {
+		for _, command := range [][]string{{"/missing-executable"}, {"/bin/sh", "-c", "exit 7"}} {
+			s, _, err := p.Prepare("alice", command)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := r.Run(context.Background(), s, io.Discard, io.Discard); err == nil {
+				t.Fatal("task failure reported success")
+			}
+		}
+		s, _, err := p.Prepare("alice", []string{"/bin/sh"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		bad := r
+		bad.Executable = "/missing-bwrap"
+		if err := bad.Run(context.Background(), s, io.Discard, io.Discard); err == nil {
+			t.Fatal("missing Bubblewrap accepted")
+		}
+	})
+	groups, err := filepath.Glob(filepath.Join(group, "juicefs-task-*"))
+	if err != nil || len(groups) != 0 {
+		t.Fatalf("leaked cgroups: %v %v", groups, err)
+	}
+}

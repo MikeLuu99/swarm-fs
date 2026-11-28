@@ -1,0 +1,249 @@
+/*
+ * JuiceFS, Copyright 2026 Juicedata, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Package sandbox constructs agent filesystem views over an existing JuiceFS
+// mount. Policies and specifications belong to the trusted controller, not tasks.
+package sandbox
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+)
+
+type Mount struct {
+	Source   string
+	Target   string
+	Writable bool
+}
+
+type Identity struct {
+	UID uint32
+	GID uint32
+}
+
+type Limits struct {
+	MemoryBytes int64
+	PIDs        int64
+	// CPUQuota is microseconds of CPU time per 100000 microsecond period.
+	CPUQuota int64
+}
+
+type NetworkPolicy string
+
+const NetworkDisabled NetworkPolicy = "disabled"
+
+// Spec is runtime-independent. Only disabled networking is supported initially.
+// RuntimeRoot is an administrator-built, credential-free root filesystem.
+type Spec struct {
+	RuntimeRoot string
+	Mounts      []Mount
+	Identity    Identity
+	Command     []string
+	Network     NetworkPolicy
+	Limits      Limits
+}
+
+type Runner interface {
+	Run(context.Context, Spec, io.Writer, io.Writer) error
+}
+
+// BubblewrapRunner requires a delegated cgroup v2 parent with cpu, memory and
+// pids enabled. It never falls back to unconfined execution.
+type BubblewrapRunner struct {
+	Executable   string
+	CgroupParent string
+}
+
+// Grant paths are relative to Policy.Root. Targets are under /memory, /inputs
+// or /project. /memory and /inputs grants must be read-only.
+type Grant struct {
+	Path     string
+	Target   string
+	Writable bool
+}
+
+// Policy is trusted configuration. Agents select neither roles nor host paths.
+// Root, RunsRoot, RuntimeRoot and all source ancestors must be controlled by
+// the controller; tasks may modify only the contents of writable grants.
+type Policy struct {
+	Root        string
+	RunsRoot    string
+	RuntimeRoot string
+	Roles       map[string][]Grant
+	Agents      map[string][]string
+	Identity    Identity
+	Limits      Limits
+}
+
+// Prepare authorizes an agent and allocates a fresh workspace and output. The
+// caller owns retention of the returned run directory, including on Run failure.
+func (p Policy) Prepare(agent string, command []string) (Spec, string, error) {
+	s := Spec{RuntimeRoot: p.RuntimeRoot, Identity: p.Identity, Limits: p.Limits,
+		Command: append([]string(nil), command...), Network: NetworkDisabled}
+	roles, ok := p.Agents[agent]
+	if !ok || len(roles) == 0 {
+		return Spec{}, "", fmt.Errorf("agent %q has no assigned roles", agent)
+	}
+	for _, dir := range []string{p.Root, p.RunsRoot, p.RuntimeRoot} {
+		if err := realDirectory(dir); err != nil {
+			return Spec{}, "", err
+		}
+	}
+	if overlaps(p.Root, p.RuntimeRoot) || overlaps(p.RunsRoot, p.RuntimeRoot) {
+		return Spec{}, "", fmt.Errorf("runtime must be separate from data and run directories")
+	}
+	for _, role := range roles {
+		grants, exists := p.Roles[role]
+		if !exists {
+			return Spec{}, "", fmt.Errorf("unknown role %q", role)
+		}
+		for _, g := range grants {
+			if g.Path == "." || filepath.IsAbs(g.Path) || filepath.Clean(g.Path) != g.Path || g.Path == ".." || strings.HasPrefix(g.Path, ".."+string(filepath.Separator)) {
+				return Spec{}, "", fmt.Errorf("invalid grant path %q", g.Path)
+			}
+			source := filepath.Join(p.Root, g.Path)
+			if overlaps(source, p.RunsRoot) {
+				return Spec{}, "", fmt.Errorf("grant %q overlaps private run storage", g.Path)
+			}
+			if !grantTarget(g.Target) || (g.Writable && !within("/project", g.Target)) {
+				return Spec{}, "", fmt.Errorf("invalid grant target or access: %q", g.Target)
+			}
+			mount := Mount{Source: source, Target: g.Target, Writable: g.Writable}
+			duplicate := false
+			for _, prior := range s.Mounts {
+				if prior == mount {
+					duplicate = true
+				}
+			}
+			if !duplicate {
+				s.Mounts = append(s.Mounts, mount)
+			}
+		}
+	}
+	// Validate grants before creating persistent run state.
+	if err := s.validate(false); err != nil {
+		return Spec{}, "", err
+	}
+	run, err := os.MkdirTemp(p.RunsRoot, "run-")
+	if err != nil {
+		return Spec{}, "", err
+	}
+	for _, target := range []string{"/work", "/output"} {
+		source := filepath.Join(run, target[1:])
+		if err := os.Mkdir(source, 0700); err != nil {
+			return Spec{}, run, err
+		}
+		s.Mounts = append(s.Mounts, Mount{Source: source, Target: target, Writable: true})
+	}
+	return s, run, nil
+}
+
+func (s Spec) validate(requireRun bool) error {
+	if err := realDirectory(s.RuntimeRoot); err != nil {
+		return fmt.Errorf("runtime: %w", err)
+	}
+	if s.RuntimeRoot == "/" {
+		return fmt.Errorf("host root cannot be the runtime")
+	}
+	if s.Network != NetworkDisabled {
+		return fmt.Errorf("unsupported network policy %q", s.Network)
+	}
+	if s.Limits.MemoryBytes <= 0 || s.Limits.PIDs <= 0 || s.Limits.CPUQuota < 1000 {
+		return fmt.Errorf("positive memory, PID and CPU limits (quota >= 1000) are required")
+	}
+	if len(s.Command) == 0 || !path.IsAbs(s.Command[0]) {
+		return fmt.Errorf("command must have an absolute executable path inside the sandbox")
+	}
+	for _, arg := range s.Command {
+		if strings.ContainsRune(arg, 0) {
+			return fmt.Errorf("command contains NUL")
+		}
+	}
+	work, output := false, false
+	for i, m := range s.Mounts {
+		if path.Clean(m.Target) != m.Target || (!grantTarget(m.Target) && m.Target != "/work" && m.Target != "/output") {
+			return fmt.Errorf("invalid mount target %q", m.Target)
+		}
+		if m.Writable && (within("/memory", m.Target) || within("/inputs", m.Target)) {
+			return fmt.Errorf("%s must be read-only", m.Target)
+		}
+		if err := realDirectory(m.Source); err != nil {
+			return err
+		}
+		if overlaps(s.RuntimeRoot, m.Source) {
+			return fmt.Errorf("mount source overlaps runtime: %s", m.Source)
+		}
+		if err := realDirectory(filepath.Join(s.RuntimeRoot, m.Target)); err != nil {
+			return fmt.Errorf("runtime must contain real mount targets: %w", err)
+		}
+		for _, prior := range s.Mounts[:i] {
+			if overlaps(prior.Target, m.Target) || overlaps(prior.Source, m.Source) {
+				return fmt.Errorf("overlapping mount sources or targets: %s and %s", prior.Target, m.Target)
+			}
+		}
+		work = work || (m.Target == "/work" && m.Writable)
+		output = output || (m.Target == "/output" && m.Writable)
+	}
+	// These are replaced by private filesystems; runtime symlinks are forbidden.
+	for _, target := range []string{"/proc", "/dev", "/tmp", "/work", "/output"} {
+		if err := realDirectory(filepath.Join(s.RuntimeRoot, target)); err != nil {
+			return err
+		}
+	}
+	if requireRun && (!work || !output) {
+		return fmt.Errorf("private writable /work and /output mounts are required")
+	}
+	return nil
+}
+
+func grantTarget(target string) bool {
+	return path.Clean(target) == target && (within("/memory", target) || within("/inputs", target) || within("/project", target))
+}
+
+func within(parent, child string) bool {
+	if parent == "/" {
+		return path.IsAbs(child)
+	}
+	return child == parent || strings.HasPrefix(child, parent+"/")
+}
+
+func overlaps(a, b string) bool { return within(a, b) || within(b, a) }
+
+func realDirectory(dir string) error {
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+		return fmt.Errorf("directory must be absolute and clean: %q", dir)
+	}
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return err
+	}
+	if real != dir {
+		return fmt.Errorf("directory must not contain symlinks: %s", dir)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("not a directory: %s", dir)
+	}
+	return nil
+}

@@ -1,0 +1,11 @@
+/bin/
+/anton-fs
+/config/storage.env
+.env
+.env.*
+!.env.example
+*.secret
+*.log
+/*.test
+coverage.out
+.DS_Store

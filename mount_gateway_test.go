@@ -1,0 +1,318 @@
+/*
+ * JuiceFS, Copyright 2026 Juicedata, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package main
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"encoding/pem"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"anton-fs/internal/gateway"
+	"anton-fs/internal/mountclient"
+	"anton-fs/pkg/sandbox"
+	"golang.org/x/crypto/ssh"
+)
+
+type gatewayFixture struct {
+	dir, configFile, address, aliceKeyFile string
+	config                                 gateway.Config
+	host, alice, bob                       ssh.Signer
+}
+
+func newGatewayFixture(t *testing.T) *gatewayFixture {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &gatewayFixture{dir: dir, configFile: filepath.Join(dir, "gateway.json")}
+	key := func(name string) (ssh.Signer, string) {
+		_, private, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		signer, err := ssh.NewSignerFromKey(private)
+		if err != nil {
+			t.Fatal(err)
+		}
+		block, err := ssh.MarshalPrivateKey(private, "anton-fs test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(dir, name)
+		if err := os.WriteFile(file, pem.EncodeToMemory(block), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return signer, file
+	}
+	var hostFile string
+	f.host, hostFile = key("host_key")
+	f.alice, f.aliceKeyFile = key("alice_key")
+	f.bob, _ = key("bob_key")
+	p := sandbox.Policy{
+		Root: filepath.Join(dir, "data"), RunsRoot: filepath.Join(dir, "runs"), RuntimeRoot: filepath.Join(dir, "runtime"),
+		Identity: sandbox.Identity{UID: 1000, GID: 1000}, Limits: sandbox.Limits{MemoryBytes: 128 << 20, PIDs: 32, CPUQuota: 100000},
+		Roles: map[string][]sandbox.Grant{
+			"frontend": {{Path: "frontend", Target: "/project/frontend", Writable: true}},
+			"backend":  {{Path: "frontend", Target: "/project/frontend"}, {Path: "backend", Target: "/project/backend", Writable: true}},
+		},
+	}
+	for _, dir := range []string{p.Root + "/frontend", p.Root + "/backend", p.RunsRoot, p.RuntimeRoot} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.config = gateway.Config{Listen: "127.0.0.1:0", HostKeyFile: hostFile, WorkerExecutable: "/usr/local/bin/anton-fs", MaxSessionSeconds: 300, MaxConnections: 16,
+		Runner: sandbox.BubblewrapRunner{Executable: "/usr/bin/bwrap", CgroupParent: "/sys/fs/cgroup"},
+		Users: map[string]gateway.User{
+			"alice": {PublicKeys: []string{string(ssh.MarshalAuthorizedKey(f.alice.PublicKey()))}, Projects: map[string][]string{"acme": {"frontend"}}},
+			"bob":   {PublicKeys: []string{string(ssh.MarshalAuthorizedKey(f.bob.PublicKey()))}, Projects: map[string][]string{"acme": {"backend"}}},
+		}, Projects: map[string]sandbox.Policy{"acme": p},
+	}
+	f.save(t)
+	return f
+}
+
+func (f *gatewayFixture) save(t *testing.T) {
+	t.Helper()
+	data, err := json.Marshal(f.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	temp := f.configFile + ".new"
+	if err := os.WriteFile(temp, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(temp, f.configFile); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *gatewayFixture) start(t *testing.T) {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.address = listener.Addr().String()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- (gateway.Server{ConfigFile: f.configFile, PollInterval: 20 * time.Millisecond}).Serve(ctx, listener)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		listener.Close()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Error("gateway failed to stop")
+		}
+	})
+}
+
+func (f *gatewayFixture) dial(login string, signer ssh.Signer) (*ssh.Client, error) {
+	return ssh.Dial("tcp", f.address, &ssh.ClientConfig{User: login, Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)}, HostKeyCallback: ssh.FixedHostKey(f.host.PublicKey()), Timeout: 3 * time.Second})
+}
+
+func TestGatewayAuthenticationAndDiscovery(t *testing.T) {
+	f := newGatewayFixture(t)
+	f.start(t)
+	client, err := f.dial("alice", f.alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := client.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := session.Output("projects")
+	if err != nil || strings.TrimSpace(string(output)) != `["acme"]` {
+		t.Fatalf("projects: %q %v", output, err)
+	}
+	client.Close()
+	for _, login := range []string{"unknown", "alice+unknown", "alice+../acme", "alice+acme+admin"} {
+		if c, err := f.dial(login, f.alice); err == nil {
+			c.Close()
+			t.Fatalf("unauthorized login accepted: %s", login)
+		}
+	}
+	if c, err := f.dial("alice", f.bob); err == nil {
+		c.Close()
+		t.Fatal("another user's key accepted")
+	}
+	if c, err := ssh.Dial("tcp", f.address, &ssh.ClientConfig{User: "alice", Auth: []ssh.AuthMethod{ssh.PublicKeys(f.alice)}, HostKeyCallback: ssh.FixedHostKey(f.bob.PublicKey()), Timeout: 3 * time.Second}); err == nil {
+		c.Close()
+		t.Fatal("wrong host key accepted")
+	}
+	for _, command := range []string{"/bin/sh", "projects; id"} {
+		c, err := f.dial("alice+acme", f.alice)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := c.NewSession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Run(command); err == nil {
+			t.Fatalf("remote command accepted: %s", command)
+		}
+		s.Close()
+		c.Close()
+	}
+	c, err := f.dial("alice", f.alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if conn, err := c.Dial("tcp", "127.0.0.1:22"); err == nil {
+		conn.Close()
+		t.Fatal("port forwarding accepted")
+	}
+	s, err := c.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.RequestSubsystem("sftp"); err == nil {
+		t.Fatal("SFTP without project accepted")
+	}
+}
+
+func TestGatewayRevocationAndExpiry(t *testing.T) {
+	for _, change := range []string{"key", "role", "membership", "invalid configuration", "expiry"} {
+		t.Run(change, func(t *testing.T) {
+			f := newGatewayFixture(t)
+			if change == "expiry" {
+				f.config.MaxSessionSeconds = 1
+				f.save(t)
+			}
+			f.start(t)
+			c, err := f.dial("alice+acme", f.alice)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			done := make(chan error, 1)
+			go func() { done <- c.Wait() }()
+			// Ensure the post-auth policy snapshot has been established.
+			if _, _, err := c.SendRequest("keepalive@test", true, nil); err != nil {
+				t.Fatal(err)
+			}
+			u := f.config.Users["alice"]
+			switch change {
+			case "key":
+				u.PublicKeys = []string{string(ssh.MarshalAuthorizedKey(f.bob.PublicKey()))}
+			case "role":
+				p := f.config.Projects["acme"]
+				p.Roles["frontend"][0].Writable = false
+				f.config.Projects["acme"] = p
+			case "membership":
+				delete(u.Projects, "acme")
+			}
+			f.config.Users["alice"] = u
+			if change == "invalid configuration" {
+				if err := os.WriteFile(f.configFile, []byte("{"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				f.save(t)
+			}
+			select {
+			case <-done:
+			case <-time.After(4 * time.Second):
+				t.Fatal("session survived revocation or expiry")
+			}
+		})
+	}
+}
+
+func TestMountClientLoginPinsHostAndSavesProfile(t *testing.T) {
+	if _, err := exec.LookPath("ssh"); err != nil {
+		t.Skip("OpenSSH client required")
+	}
+	f := newGatewayFixture(t)
+	f.start(t)
+	profile := mountclient.Profile{Server: f.address, User: "alice", IdentityFile: f.aliceKeyFile, HostKey: string(ssh.MarshalAuthorizedKey(f.host.PublicKey()))}
+	file := filepath.Join(f.dir, "client", "profile.json")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	projects, err := mountclient.Login(ctx, file, profile, io.Discard)
+	if err != nil || len(projects) != 1 || projects[0] != "acme" {
+		t.Fatalf("login: %v %v", projects, err)
+	}
+	info, err := os.Stat(file)
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("profile permissions: %v %v", info, err)
+	}
+	if _, err := mountclient.Load(file); err != nil {
+		t.Fatal(err)
+	}
+	profile.HostKey = string(ssh.MarshalAuthorizedKey(f.bob.PublicKey()))
+	if _, err := mountclient.Login(ctx, file, profile, io.Discard); err == nil {
+		t.Fatal("login accepted wrong pinned key")
+	}
+	saved, err := mountclient.Load(file)
+	if err != nil || saved.HostKey == profile.HostKey {
+		t.Fatal("failed login overwrote working profile")
+	}
+}
+
+func TestGatewayConfigurationRejectsInvalidAccess(t *testing.T) {
+	for _, change := range []string{"unknown role", "unknown project", "empty keys", "key options", "client-selected agents", "unbounded session", "unbounded connections"} {
+		t.Run(change, func(t *testing.T) {
+			f := newGatewayFixture(t)
+			u := f.config.Users["alice"]
+			switch change {
+			case "unknown role":
+				u.Projects["acme"] = []string{"admin"}
+			case "unknown project":
+				u.Projects["private"] = []string{"frontend"}
+			case "empty keys":
+				u.PublicKeys = nil
+			case "key options":
+				u.PublicKeys[0] = `command="/bin/sh" ` + u.PublicKeys[0]
+			case "client-selected agents":
+				p := f.config.Projects["acme"]
+				p.Agents = map[string][]string{"alice": {"backend"}}
+				f.config.Projects["acme"] = p
+			case "unbounded session":
+				f.config.MaxSessionSeconds = 0
+			case "unbounded connections":
+				f.config.MaxConnections = 0
+			}
+			f.config.Users["alice"] = u
+			f.save(t)
+			if _, err := gateway.ReadConfig(f.configFile); err == nil {
+				t.Fatal("invalid access configuration accepted")
+			}
+		})
+	}
+}
