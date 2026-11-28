@@ -2,9 +2,7 @@
 	(() => {
 		const storedTheme =
 			typeof localStorage !== 'undefined' && localStorage.getItem('starlight-theme');
-		const theme =
-			storedTheme ||
-			(window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+		const theme = storedTheme || 'dark';
 		document.documentElement.dataset.theme = theme === 'light' ? 'light' : 'dark';
 	})();
 </script><link rel="stylesheet" href="/anton-fs/_astro/print.C9eyqPGL.css" media="print"><link rel="stylesheet" href="/anton-fs/_astro/common.D94KL_TM.css"><style>@layer starlight.components.icon{svg[data-astro-cid-hkc32dio]{color:var(--sl-icon-color);font-size:var(--sl-icon-size,1em);width:1em;height:1em;overflow:visible}}
