@@ -161,3 +161,14 @@ go test -v ./pkg/sandbox
 	directories, symlinks, subprocesses, host network denial, mount and user
 	namespace attempts, cgroup limits, cancellation, execution failures, and cleanup.
 </Aside>
+
+## Documentation diagrams
+
+Use fenced `mermaid` blocks for diagrams. Include an `accTitle` and `accDescr` so the rendered SVG has an accessible name and description. Keep the explanation in nearby prose as well. The same fences render on GitHub.
+
+The website renders diagrams to SVG during the build using Pele and its existing Sätteri Markdown processor. Colors follow the Starlight theme. Wide diagrams scroll within their frame, including by keyboard. Invalid diagram syntax fails the build. No browser download or diagram JavaScript is required to view the generated site.
+
+```sh
+npm --prefix website ci
+npm --prefix website run build
+```

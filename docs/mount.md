@@ -11,6 +11,36 @@ need the swarm-fs binary, OpenSSH, SSHFS, and their platform's FUSE support.
 When you run from a source checkout, use `bin/swarm-fs` in place of
 `anton-fs`, or install the built binary on your PATH.
 
+## Connection flow
+
+```mermaid
+sequenceDiagram
+  accTitle: Login, project selection and mounting
+  accDescr: The local client verifies the pinned server key and authenticates before saving a profile. The gateway authorizes the selected project and starts a sandboxed SFTP worker. SSHFS exposes that restricted view as a local directory.
+  participant Client as Local CLI and SSHFS
+  participant Gateway as SSH gateway
+  participant Runner as Sandbox runner
+  Note over Gateway: Admin has approved the user key and roles
+  Note over Client: User runs login with identity and pinned host key
+  Client->>Gateway: Verify host key and authenticate
+  Gateway-->>Client: Authentication accepted
+  Note over Client: Save private connection profile
+  Note over Client: User runs projects, then mount
+  Client->>Gateway: Discover authorized projects
+  Gateway-->>Client: Project names
+  Client->>Gateway: Request SFTP as identity+project
+  alt Membership and grants accepted
+    Gateway->>Runner: Prepare granted view and enforce limits
+    Runner-->>Gateway: Restricted SFTP worker
+    Gateway-->>Client: Granted filesystem view
+    Note over Client: Local directory via SSHFS and FUSE
+  else Authorization or isolation fails
+    Gateway-->>Client: Reject session
+    Note over Client: Mount fails
+  end
+```
+
+
 ## Administrator: prepare the gateway
 
 1. Follow the [storage guide](storage.md) to prepare the worker's JuiceFS mount.
