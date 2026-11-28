@@ -216,6 +216,24 @@ func Mount(ctx context.Context, p Profile, project, mountpoint, backend string, 
 	if _, err := exec.LookPath("sshfs"); err != nil {
 		return fmt.Errorf("install SSHFS and the platform's FUSE component first: %w", err)
 	}
+	if backend == "fskit" {
+		output, err := exec.CommandContext(ctx, "sshfs", "--version").CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("check SSHFS version: %w", err)
+		}
+		var major, minor, patch, parsed int
+		for _, line := range strings.Split(string(output), "\n") {
+			if strings.HasPrefix(line, "SSHFS version ") {
+				parsed, _ = fmt.Sscanf(line, "SSHFS version %d.%d.%d", &major, &minor, &patch)
+				break
+			}
+		}
+		// Earlier releases mishandle directory offsets requested by FSKit,
+		// making an already listed directory appear empty on later reads.
+		if parsed != 3 || major < 3 || (major == 3 && minor < 7) || (major == 3 && minor == 7 && patch < 7) {
+			return fmt.Errorf("FSKit requires SSHFS 3.7.7 or newer for reliable directory listings; install gromgit/fuse/sshfs-mac and ensure its bin directory precedes older SSHFS installations on PATH")
+		}
+	}
 	projects, err := Projects(ctx, p, stderr)
 	if err != nil {
 		return err

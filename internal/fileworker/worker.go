@@ -252,9 +252,17 @@ func (fs *filesystem) Filecmd(r *sftp.Request) error {
 		// RequestServer cannot preserve all handle-based attribute requests.
 		// Reject empty/unsupported attributes rather than claim a successful update.
 		if flags.UidGid {
-			return os.ErrPermission
+			info, err := root.Stat(name)
+			if err != nil {
+				return err
+			}
+			// FSKit reasserts ownership after creating files/directories.
+			// Acknowledge only an exact no-op, never an ownership change.
+			if !sameOwner(info, attrs.UID, attrs.GID) {
+				return os.ErrPermission
+			}
 		}
-		if !flags.Size && !flags.Permissions && !flags.Acmodtime {
+		if !flags.UidGid && !flags.Size && !flags.Permissions && !flags.Acmodtime {
 			return sftp.ErrSSHFxOpUnsupported
 		}
 		if flags.Size {

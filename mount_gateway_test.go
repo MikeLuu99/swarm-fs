@@ -310,11 +310,12 @@ func TestMountClientBackendSelection(t *testing.T) {
 	profile := mountclient.Profile{Server: f.address, User: "alice", IdentityFile: f.aliceKeyFile, HostKey: string(ssh.MarshalAuthorizedKey(f.host.PublicKey()))}
 	dir := t.TempDir()
 	record := filepath.Join(dir, "arguments")
-	if err := os.WriteFile(filepath.Join(dir, "sshfs"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ANTONFS_TEST_MOUNT_ARGS\"\n"), 0700); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "sshfs"), []byte("#!/bin/sh\nif [ \"$1\" = --version ]; then printf '%s\\n' \"$ANTONFS_TEST_SSHFS_VERSION\"; exit 0; fi\nprintf '%s\\n' \"$@\" > \"$ANTONFS_TEST_MOUNT_ARGS\"\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("ANTONFS_TEST_MOUNT_ARGS", record)
+	t.Setenv("ANTONFS_TEST_SSHFS_VERSION", "SSHFS version 3.7.7")
 	backends := []string{""}
 	if runtime.GOOS == "darwin" {
 		backends = append(backends, "fskit")
@@ -333,6 +334,17 @@ func TestMountClientBackendSelection(t *testing.T) {
 		args := string(data)
 		if strings.Contains(args, "backend=fskit\n") != (backend == "fskit") || !strings.Contains(args, "alice+acme@anton-fs:/\n") {
 			t.Fatalf("wrong SSHFS arguments for backend %q: %s", backend, args)
+		}
+	}
+	if runtime.GOOS == "darwin" {
+		for _, version := range []string{"SSHFS version 3.7.5", "SSHFS version 3.7.6", "unrecognized version"} {
+			t.Setenv("ANTONFS_TEST_SSHFS_VERSION", version)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			err := mountclient.Mount(ctx, profile, "acme", t.TempDir(), "fskit", io.Discard, io.Discard)
+			cancel()
+			if err == nil || !strings.Contains(err.Error(), "3.7.7") {
+				t.Fatalf("FSKit accepted incompatible SSHFS %q: %v", version, err)
+			}
 		}
 	}
 }

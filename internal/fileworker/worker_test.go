@@ -21,6 +21,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/pkg/sftp"
@@ -150,6 +151,25 @@ func TestSFTPFilesAndConfinement(t *testing.T) {
 	}
 	if err := c.Chmod("/frontend/sub/data", 0600); err != nil {
 		t.Fatal(err)
+	}
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+		uid, gid := os.Getuid(), os.Getgid()
+		if err := c.Chown("/frontend/sub/data", uid, gid); err != nil {
+			t.Fatalf("reasserting the existing owner failed: %v", err)
+		}
+		for _, owner := range [][2]int{{uid + 1, gid}, {uid, gid + 1}} {
+			if err := c.Chown("/frontend/sub/data", owner[0], owner[1]); err == nil {
+				t.Fatal("ownership change accepted")
+			}
+		}
+		info, err := c.Stat("/frontend/sub/data")
+		if err != nil {
+			t.Fatal(err)
+		}
+		owner := info.Sys().(*sftp.FileStat)
+		if owner.UID != uint32(uid) || owner.GID != uint32(gid) || info.Mode().Perm() != 0600 {
+			t.Fatal("ownership request unexpectedly changed metadata")
+		}
 	}
 	for _, target := range []string{"../../hidden/secret", "../hidden/secret", "/etc/passwd"} {
 		if err := c.Symlink(target, "/frontend/escape"); err == nil {
