@@ -1,0 +1,27 @@
+FROM golang:1.26-bookworm AS build
+
+# Pinned upstream source, downloaded only inside the build stage. Keep S3,
+# PostgreSQL, Redis, and SQLite; disable unrelated object-storage backends.
+ARG JUICEFS_VERSION=v0.0.0-20261127073110-e942619d8d66
+WORKDIR /build/upstream
+RUN go mod init anton-fs-worker-build && go mod download github.com/juicedata/juicefs@${JUICEFS_VERSION}
+RUN cd /go/pkg/mod/github.com/juicedata/juicefs@${JUICEFS_VERSION} && \
+    go build -mod=readonly -buildvcs=false -trimpath \
+      -tags nogateway,nowebdav,nocos,nobos,nohdfs,noibmcos,noobs,nooss,noqingstor,nosftp,noswift,noazure,nogs,noufile,nob2,nonfs,nodragonfly,nomysql,notikv,nobadger,noetcd,nocifs,nostorj,noqiniu,notos,noks3 \
+      -ldflags '-s -w' -o /out/juicefs .
+RUN /out/juicefs mount --help | grep -F -- --no-internal
+
+WORKDIR /build/anton-fs
+COPY go.mod main.go ./
+COPY pkg ./pkg
+RUN CGO_ENABLED=0 go build -buildvcs=false -trimpath -o /out/anton-fs .
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      bash bubblewrap ca-certificates fuse3 util-linux && \
+    rm -rf /var/lib/apt/lists/* && mkdir -p /run/anton-fs
+COPY --from=build /out/ /usr/local/bin/
+COPY scripts/storage.sh /opt/anton-fs/storage.sh
+WORKDIR /opt/anton-fs
+ENTRYPOINT ["bash", "/opt/anton-fs/storage.sh"]
+CMD ["check", "/run/anton-fs/storage.env"]

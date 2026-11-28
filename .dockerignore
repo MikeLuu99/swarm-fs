@@ -1,0 +1,10 @@
+.git
+.agents
+.codex
+bin
+**/.env
+**/.env.*
+**/*.secret
+config/storage.env
+*.test
+*.log

@@ -84,8 +84,8 @@ func checkJuiceFSControls(source string) error {
 		if err != nil {
 			return err
 		}
-		// ConfigInode from pkg/vfs/internal.go. Avoid importing the complete
-		// VFS and storage backends into the standalone controller.
+		// JuiceFS ConfigInode (upstream pkg/vfs/internal.go). Keep the
+		// controller independent of the JuiceFS Go module.
 		const configInode = 0x7FFFFFFF00000000 + 4
 		if strings.HasSuffix(name, "control") || info.Sys().(*syscall.Stat_t).Ino == configInode {
 			return fmt.Errorf("unsafe JuiceFS source %s: %s is exposed; mount with --no-internal and grant only subdirectories", source, name)

@@ -121,7 +121,8 @@ func TestBubblewrapIntegration(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(p.RuntimeRoot, "bin/busybox"), busybox, 0755); err != nil {
 		t.Fatal(err)
 	}
-	for _, applet := range []string{"sh", "cat", "grep", "mount", "unshare", "sleep", "nc", "id"} {
+	for _, applet := range []string{"sh", "cat", "grep", "mount", "unshare", "sleep", "nc", "id",
+		"mkdir", "rmdir", "cp", "mv", "ln", "chmod", "stat", "truncate", "find", "rm"} {
 		if err := os.Symlink("busybox", filepath.Join(p.RuntimeRoot, "bin", applet)); err != nil {
 			t.Fatal(err)
 		}
@@ -221,6 +222,48 @@ echo bob > /work/bob
 			if _, err := os.Stat(filepath.Join(p.Root, file)); err != nil {
 				t.Error(err)
 			}
+		}
+	})
+
+	t.Run("filesystem commands", func(t *testing.T) {
+		s, run, err := p.Prepare("alice", []string{"/bin/sh", "-c", `
+set -eu
+dir=/project/frontend/commands
+mkdir -p "$dir/sub"
+printf 'one\ntwo\n' > "$dir/sub/original"
+cp "$dir/sub/original" "$dir/sub/copy"
+mv "$dir/sub/copy" "$dir/sub/renamed"
+printf 'three\n' >> "$dir/sub/renamed"
+test "$(cat "$dir/sub/renamed")" = "$(printf 'one\ntwo\nthree')"
+ln "$dir/sub/renamed" "$dir/sub/hard"
+ln -s renamed "$dir/sub/soft"
+test "$(stat -c %h "$dir/sub/renamed")" = 2
+test "$(cat "$dir/sub/soft")" = "$(cat "$dir/sub/hard")"
+chmod 0400 "$dir/sub/renamed"
+if printf forbidden >> "$dir/sub/renamed"; then exit 30; fi
+chmod 0600 "$dir/sub/renamed"
+truncate -s 3 "$dir/sub/renamed"
+test "$(cat "$dir/sub/hard")" = one
+find "$dir" -name original | grep -q /sub/original
+if cp "$dir/sub/original" /memory/forbidden; then exit 31; fi
+if chmod 0600 /memory/note; then exit 32; fi
+if rm /memory/note; then exit 33; fi
+rm "$dir/sub/original" "$dir/sub/renamed" "$dir/sub/hard" "$dir/sub/soft"
+rmdir "$dir/sub" "$dir"
+echo passed > /output/commands-result
+`})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var out bytes.Buffer
+		if err := r.Run(ctx, s, &out, &out); err != nil {
+			t.Fatalf("filesystem commands: %v\n%s", err, out.String())
+		}
+		data, err := os.ReadFile(filepath.Join(run, "output/commands-result"))
+		if err != nil || string(data) != "passed\n" {
+			t.Fatalf("missing command result: %q %v", data, err)
 		}
 	})
 
