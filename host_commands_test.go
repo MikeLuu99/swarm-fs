@@ -115,7 +115,7 @@ func TestLocalHostInitPreservesPolicyAndSecrets(t *testing.T) {
 }
 
 func TestLocalHostInitRejectsInvalidInputs(t *testing.T) {
-	for _, test := range []string{"volume root", "outside mount", "unclean root", "no users", "client roles", "password URL", "wrong storage", "inherited password", "source and image", "invalid port", "encrypted key"} {
+	for _, test := range []string{"volume root", "outside mount", "unclean root", "no users", "client roles", "password URL", "query password", "encoded query password", "R2 credentials", "wrong storage", "inherited password", "source and image", "invalid port", "encrypted key"} {
 		t.Run(test, func(t *testing.T) {
 			f, o := localHostFixture(t)
 			p := f.config.Projects["acme"]
@@ -136,6 +136,12 @@ func TestLocalHostInitRejectsInvalidInputs(t *testing.T) {
 				p.Agents = map[string][]string{"untrusted": {"backend"}}
 			case "password URL":
 				env = bytes.ReplaceAll(env, []byte("anton@db"), []byte("anton:password@db"))
+			case "query password":
+				env = bytes.ReplaceAll(env, []byte("sslmode=verify-full"), []byte("sslmode=require&password=private-invalid-value"))
+			case "encoded query password":
+				env = bytes.ReplaceAll(env, []byte("sslmode=verify-full"), []byte("%70assword=private-invalid-value"))
+			case "R2 credentials":
+				env = bytes.ReplaceAll(env, []byte("https://account"), []byte("https://fake:private-invalid-value@account"))
 			case "wrong storage":
 				env = bytes.ReplaceAll(env, []byte("account.r2.cloudflarestorage.com"), []byte("other.example.test"))
 			case "inherited password":
@@ -157,6 +163,8 @@ func TestLocalHostInitRejectsInvalidInputs(t *testing.T) {
 			}
 			if err := localhost.Init(t.Context(), o); err == nil {
 				t.Fatal("invalid local hosting input was accepted")
+			} else if strings.Contains(err.Error(), "private-invalid-value") {
+				t.Fatal("rejected credential leaked in error")
 			}
 			if _, err := os.Stat(o.Dir); !os.IsNotExist(err) {
 				t.Fatal("invalid initialization created deployment state")

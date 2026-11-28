@@ -46,6 +46,8 @@ The helper does not load `.env` automatically. Pass its absolute path explicitly
 bash scripts/storage.sh check "$PWD/.env"
 ```
 
+Only connection settings belong in `META_URL`: `sslmode`, `sslrootcert`, `sslcert`, `sslkey`, `connect_timeout`, `channel_binding`, `application_name`, and `search_path`. Other query parameters, including `password`, are rejected. Keep authentication secrets in `META_PASSWORD`. Set `R2_ENDPOINT` to the bare HTTPS account endpoint; user information, ports, paths, queries, and fragments are rejected. Validation errors do not echo the rejected URLs.
+
 For a managed PostgreSQL service, replace the example metadata URL with the provider's address. Use `sslmode=verify-full` with the provider's CA configuration. The template's `sslmode=disable` is only for the loopback development service.
 
 ### Optional local PostgreSQL

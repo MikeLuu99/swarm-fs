@@ -9,6 +9,7 @@ import os
 from pathlib import Path, PurePosixPath
 import shlex
 import subprocess
+from urllib.parse import parse_qsl, urlsplit
 
 
 STORAGE_KEYS = (
@@ -22,10 +23,24 @@ def make_bundle(env, gateway, host_key):
         if not env.get(name):
             raise ValueError(f"Missing storage setting: {name}")
     # Reuse the already configured volume. Keep passwords out of process args.
-    url = env["META_URL"]
-    authority = url.removeprefix("postgres://").split("/", 1)[0]
-    if not url.startswith("postgres://") or "@" not in authority or ":" in authority.split("@", 1)[0]:
+    try:
+        url = urlsplit(env["META_URL"])
+        valid_meta = (url.scheme == "postgres" and url.hostname and url.username
+                      and url.password is None and not url.fragment and ";" not in url.query)
+        allowed = {"sslmode", "sslrootcert", "sslcert", "sslkey", "connect_timeout",
+                   "channel_binding", "application_name", "search_path"}
+        valid_meta = valid_meta and all(key in allowed for key, _ in parse_qsl(url.query, keep_blank_values=True))
+        endpoint = urlsplit(env["R2_ENDPOINT"])
+        valid_r2 = (endpoint.scheme == "https" and endpoint.hostname
+                    and endpoint.hostname.endswith(".r2.cloudflarestorage.com")
+                    and endpoint.username is None and endpoint.port is None
+                    and not endpoint.path and not endpoint.query and not endpoint.fragment)
+    except ValueError:
+        valid_meta = valid_r2 = False
+    if not valid_meta:
         raise ValueError("Use a password-free postgres:// URL and META_PASSWORD")
+    if not valid_r2:
+        raise ValueError("Use an HTTPS R2 account endpoint without credentials, port, path, query or fragment")
     source_mount = PurePosixPath(env["JUICEFS_MOUNTPOINT"])
     if not source_mount.is_absolute() or ".." in source_mount.parts or str(source_mount) == "/":
         raise ValueError("JUICEFS_MOUNTPOINT must be an absolute non-root path")

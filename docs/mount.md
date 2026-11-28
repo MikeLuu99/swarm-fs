@@ -358,3 +358,7 @@ credentials. Run it only in a disposable Docker VM or dedicated Linux worker.
 ## gVisor rename compatibility
 
 gVisor shared mounts reject atomic no-replace rename (`renameat2(RENAME_NOREPLACE)`). SFTP v3 `Rename` therefore fails closed. Use the POSIX rename extension for ordinary replacement-style renames; SSHFS and Git use supported operations. No existence-check/rename fallback is used because another writer could create the destination in between. See the sandbox guide for backend compatibility.
+
+## Malformed requests
+
+Malformed SFTP OPEN and SETSTAT attributes return `SSH_FX_BAD_MESSAGE` before any file changes. The isolated worker keeps the session usable for subsequent valid requests.
