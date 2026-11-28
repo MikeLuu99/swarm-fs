@@ -40,7 +40,7 @@ Commands:
   serve    -config gateway.json
   login    -server HOST:PORT -user NAME -identity KEY -host-key HOST_KEY.pub
   projects [-profile FILE]
-  mount    [-profile FILE] PROJECT LOCAL_DIRECTORY
+  mount    [-profile FILE] [-backend fskit] PROJECT LOCAL_DIRECTORY
   unmount  LOCAL_DIRECTORY
 
 Local task launcher:
@@ -93,6 +93,10 @@ administrator-approved SSH key and a host public key supplied by the admin.`)
 		return err
 	}
 	profile := f.String("profile", defaultProfile, "local client profile")
+	var backend *string
+	if args[0] == "mount" {
+		backend = f.String("backend", "", "SSHFS backend: empty for platform default, or fskit on macOS")
+	}
 	var server, user, identity, hostKey *string
 	if args[0] == "login" {
 		server = f.String("server", "", "gateway hostname:port")
@@ -148,9 +152,9 @@ administrator-approved SSH key and a host public key supplied by the admin.`)
 		return nil
 	case "mount":
 		if f.NArg() != 2 {
-			return fmt.Errorf("usage: anton-fs mount [-profile FILE] PROJECT LOCAL_DIRECTORY")
+			return fmt.Errorf("usage: anton-fs mount [-profile FILE] [-backend fskit] PROJECT LOCAL_DIRECTORY")
 		}
-		return mountclient.Mount(ctx, p, f.Arg(0), f.Arg(1), os.Stdout, os.Stderr)
+		return mountclient.Mount(ctx, p, f.Arg(0), f.Arg(1), *backend, os.Stdout, os.Stderr)
 	}
 	return nil
 }

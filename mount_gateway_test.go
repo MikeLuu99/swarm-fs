@@ -27,6 +27,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -282,6 +283,57 @@ func TestMountClientLoginPinsHostAndSavesProfile(t *testing.T) {
 	saved, err := mountclient.Load(file)
 	if err != nil || saved.HostKey == profile.HostKey {
 		t.Fatal("failed login overwrote working profile")
+	}
+}
+
+func TestMountClientBackendSelection(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("SSHFS client supports macOS and Linux")
+	}
+	for _, backend := range []string{"other", "fskit,allow_other"} {
+		err := mountclient.Mount(context.Background(), mountclient.Profile{}, "acme", t.TempDir(), backend, io.Discard, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), "backend") {
+			t.Fatalf("unsupported backend %q was not rejected before connecting: %v", backend, err)
+		}
+	}
+	if runtime.GOOS != "darwin" {
+		err := mountclient.Mount(context.Background(), mountclient.Profile{}, "acme", t.TempDir(), "fskit", io.Discard, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), "backend") {
+			t.Fatalf("FSKit accepted outside macOS: %v", err)
+		}
+	}
+	if _, err := exec.LookPath("ssh"); err != nil {
+		t.Skip("OpenSSH client required")
+	}
+	f := newGatewayFixture(t)
+	f.start(t)
+	profile := mountclient.Profile{Server: f.address, User: "alice", IdentityFile: f.aliceKeyFile, HostKey: string(ssh.MarshalAuthorizedKey(f.host.PublicKey()))}
+	dir := t.TempDir()
+	record := filepath.Join(dir, "arguments")
+	if err := os.WriteFile(filepath.Join(dir, "sshfs"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ANTONFS_TEST_MOUNT_ARGS\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("ANTONFS_TEST_MOUNT_ARGS", record)
+	backends := []string{""}
+	if runtime.GOOS == "darwin" {
+		backends = append(backends, "fskit")
+	}
+	for _, backend := range backends {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		err := mountclient.Mount(ctx, profile, "acme", t.TempDir(), backend, io.Discard, io.Discard)
+		cancel()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		args := string(data)
+		if strings.Contains(args, "backend=fskit\n") != (backend == "fskit") || !strings.Contains(args, "alice+acme@anton-fs:/\n") {
+			t.Fatalf("wrong SSHFS arguments for backend %q: %s", backend, args)
+		}
 	}
 }
 

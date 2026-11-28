@@ -84,6 +84,27 @@ Install SSHFS and FUSE once:
   and a compatible [SSHFS package](https://github.com/macfuse/macfuse/wiki/File-Systems-%E2%80%90-SSHFS).
   The chosen backend determines whether macOS requires kernel-extension approval.
 
+On macOS 15.4 or newer with macFUSE 5+, you can select its user-space FSKit
+backend explicitly:
+
+```sh
+anton-fs mount -backend fskit acme "$HOME/acme"
+```
+
+Enable **macFUSE** under **System Settings → General → Login Items & Extensions
+→ File System Extensions** when prompted. This approval is separate from the
+kernel extension in Privacy & Security. FSKit does not require enabling kernel
+extensions in Recovery Mode. See [macFUSE backends](https://github.com/macfuse/macfuse/wiki/FUSE-Backends)
+and [setup](https://github.com/macfuse/macfuse/wiki/Getting-Started).
+
+The default command still uses SSHFS's platform default backend. `-backend fskit`
+is accepted only on macOS; failures never trigger a switch to another backend.
+FSKit has performance and feature limitations, so test your application's
+operations before relying on it. Its compatibility with this project's complete
+filesystem workflow is not yet verified. A `File system extension not enabled`
+error means the user-space extension needs approval; it does not require lowering
+startup security for FSKit.
+
 Use an existing SSH key approved by your admin, or create a dedicated one:
 
 ```sh
