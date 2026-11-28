@@ -3,7 +3,7 @@ title: Filesystem semantics
 description: What the SFTP view supports, what it does not, and why.
 ---
 
-anton-fs exposes an SSHFS-mounted **SFTP filesystem view**, not complete POSIX parity with a native JuiceFS mount. The gateway's worker enforces grants on the server side regardless of local SSHFS options.
+swarm-file-system exposes an SSHFS-mounted **SFTP filesystem view**, not complete POSIX parity with a native JuiceFS mount. The gateway's worker enforces grants on the server side regardless of local SSHFS options.
 
 ## Grants and paths
 

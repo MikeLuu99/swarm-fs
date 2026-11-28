@@ -13,7 +13,7 @@ The same Go client supports Linux and macOS. It connects to the gateway over SSH
 | Volume label | Normal mounted directory | `anton` in Finder |
 | Unmount implementation | `fusermount3 -u` | `/sbin/umount` |
 
-Follow the [Linux client](/anton-fs/developers/linux/) or [macOS client](/anton-fs/developers/macos/) guide for installation and platform-specific steps. For local hosting, first start the [Docker / OrbStack worker](/anton-fs/admin/local-docker/).
+Follow the [Linux client](/swarm-file-system/developers/linux/) or [macOS client](/swarm-file-system/developers/macos/) guide for installation and platform-specific steps. For local hosting, first start the [Docker / OrbStack worker](/swarm-file-system/admin/local-docker/).
 
 ## Shared setup: CLI, identity, and login
 
@@ -31,7 +31,7 @@ ssh-keygen -t ed25519 -f "$HOME/.ssh/anton-fs"
 
 If that key has a passphrase, load it first with `ssh-add "$HOME/.ssh/anton-fs"`. Connections use batch mode and do not prompt for passwords or passphrases.
 
-`login` verifies the pinned host key before saving a mode-0600 profile with the endpoint, username, host public key, and private-key **path**. The default file is `anton-fs/client.json` under the OS user-configuration directory. For another identity, use `-profile /absolute/path/client.json` on `login`, `projects`, and `mount`, before positional arguments. Never obtain the host key by blindly trusting the first network connection.
+`login` verifies the pinned host key before saving a mode-0600 profile with the endpoint, username, host public key, and private-key **path**. The default file is `swarm-file-system/client.json` under the OS user-configuration directory. For another identity, use `-profile /absolute/path/client.json` on `login`, `projects`, and `mount`, before positional arguments. Never obtain the host key by blindly trusting the first network connection.
 
 ```sh
 bin/anton-fs login -server fs.company.com:2222 -user alice \
@@ -49,7 +49,7 @@ Leave the mount command running. In another terminal, read and write files insid
 ```sh
 ls "$HOME/acme"
 ls "$HOME/acme/frontend"
-printf 'Hello from anton-fs\n' > "$HOME/acme/frontend/hello.txt"
+printf 'Hello from swarm-file-system\n' > "$HOME/acme/frontend/hello.txt"
 cat "$HOME/acme/frontend/hello.txt"
 ```
 
@@ -57,7 +57,7 @@ To unmount, first leave the mounted directory and close open files, then run:
 
 ```sh
 cd ~
-/absolute/path/to/anton-fs/bin/anton-fs unmount "$HOME/acme"
+/absolute/path/to/swarm-file-system/bin/anton-fs unmount "$HOME/acme"
 ```
 
 Ctrl-C in the foreground command also attempts a clean unmount. Failed unmounts are reported. Never delete the mountpoint to unmount it.
@@ -68,7 +68,7 @@ The mountpoint must be an empty real directory. The export strips `/project`: `/
 
 **The mounted root is read-only.** Create files and directories inside a writable grant, such as `frontend/`. A denied directory is hidden. Mounting does not expand the permissions assigned by your admin.
 
-For the full troubleshooting table, revocation behavior, and filesystem limitations, see [Revocation and troubleshooting](/anton-fs/developers/troubleshooting/).
+For the full troubleshooting table, revocation behavior, and filesystem limitations, see [Revocation and troubleshooting](/swarm-file-system/developers/troubleshooting/).
 
 ## SFTP without FUSE
 
@@ -78,4 +78,4 @@ If you only need file transfers, SFTP requires no FUSE driver on either platform
 sftp -P 2222 -i "$HOME/.ssh/anton-fs" alice+acme@fs.company.com
 ```
 
-Use a trusted, pinned host key for this connection too. The anton-fs CLI handles host-key pinning; direct SFTP uses OpenSSH's known-hosts configuration.
+Use a trusted, pinned host key for this connection too. The swarm-file-system CLI handles host-key pinning; direct SFTP uses OpenSSH's known-hosts configuration.

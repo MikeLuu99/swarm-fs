@@ -61,4 +61,4 @@ Policy and validation tests run without Linux services:
 go test -race ./...
 ```
 
-See [Build and test](/anton-fs/getting-started/build-and-test/) for the opt-in kernel boundary tests and the macOS Docker VM workflow.
+See [Build and test](/swarm-file-system/getting-started/build-and-test/) for the opt-in kernel boundary tests and the macOS Docker VM workflow.

@@ -1,15 +1,15 @@
 ---
 title: How access control works
-description: Architecture, role grants, and the enforcement boundary in anton-fs.
+description: Architecture, role grants, and the enforcement boundary in swarm-file-system.
 ---
 
-anton-fs separates the **trusted controller** from the **filesystem backend**. The controller authenticates users, resolves roles, and creates each process's mount namespace. JuiceFS runs as an external executable; its source and storage engines are maintained upstream.
+swarm-file-system separates the **trusted controller** from the **filesystem backend**. The controller authenticates users, resolves roles, and creates each process's mount namespace. JuiceFS runs as an external executable; its source and storage engines are maintained upstream.
 
 ## Architecture
 
 ```text
 Developer laptop                     Trusted Linux worker
-  anton-fs login/projects/mount        Gateway (SSH/SFTP)
+  swarm-file-system login/projects/mount        Gateway (SSH/SFTP)
   SSHFS with pinned host key            │  key auth → project → roles
          │                               │  config re-read every 2s → revoke
          └────────── SSH/SFTP ────────────┤
@@ -22,7 +22,7 @@ Developer laptop                     Trusted Linux worker
 
 An admin defines approved SSH public keys, project memberships, and role grants. The gateway derives permissions from the authenticated user. Clients cannot supply their own roles, server paths, or commands.
 
-The [gateway example](https://github.com/MikeLuu99/anton-fs/blob/main/config/gateway.example.json) defines these project roles:
+The [gateway example](https://github.com/MikeLuu99/swarm-file-system/blob/main/config/gateway.example.json) defines these project roles:
 
 | Directory inside a task | Frontend role | Backend role |
 | --- | --- | --- |
@@ -76,4 +76,4 @@ This repository contains the controller and runner. It invokes an external, pinn
 - Remote execution APIs, SDK/MCP tools, browser SSO, and an admin web UI.
 - Direct S3 access through an RBAC-aware endpoint.
 - Per-file audit history. Session logs record the developer, project, public-key fingerprint, run directory, and execution failures, but not a per-file trail.
-- POSIX parity with a native JuiceFS mount. See [filesystem semantics](/anton-fs/reference/filesystem-semantics/).
+- POSIX parity with a native JuiceFS mount. See [filesystem semantics](/swarm-file-system/reference/filesystem-semantics/).

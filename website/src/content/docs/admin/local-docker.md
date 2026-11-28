@@ -9,7 +9,7 @@ OrbStack must be running. macFUSE is not required to host the worker or use SFTP
 
 ## One-time configuration
 
-Keep a configured `.env`, gateway JSON with actual user public keys, and a stable SSH host private key locally. Project `Root`, `RunsRoot`, and granted source directories must already exist on the initialized JuiceFS volume. Use the [storage setup](/anton-fs/admin/storage/) and [gateway configuration](/anton-fs/admin/gateway/) if setting up a new volume. Normal startup never formats or migrates storage.
+Keep a configured `.env`, gateway JSON with actual user public keys, and a stable SSH host private key locally. Project `Root`, `RunsRoot`, and granted source directories must already exist on the initialized JuiceFS volume. Use the [storage setup](/swarm-file-system/admin/storage/) and [gateway configuration](/swarm-file-system/admin/gateway/) if setting up a new volume. Normal startup never formats or migrates storage.
 
 Prepare private worker files:
 
@@ -38,7 +38,7 @@ make local-down
 
 The Compose worker has privileged access inside the OrbStack Linux VM to mount FUSE and manage task cgroups. Run this development setup on a trusted machine. Individual sessions receive scoped mounts, no network, and CPU/memory/PID limits. The worker supports one instance per Docker host with its fixed cgroup parent. Stop any earlier gateway occupying localhost port 2223.
 
-Credentials are mounted as secret files and kept outside sandbox views. The cache is disposable; persistent files and session directories live on JuiceFS. Stopping or recreating the container leaves PostgreSQL/R2 data intact. Cloud mount errors stay in the private container file `/run/anton-fs/juicefs.log`.
+Credentials are mounted as secret files and kept outside sandbox views. The cache is disposable; persistent files and session directories live on JuiceFS. Stopping or recreating the container leaves PostgreSQL/R2 data intact. Cloud mount errors stay in the private container file `/run/swarm-file-system/juicefs.log`.
 
 ## Connect
 
@@ -58,11 +58,11 @@ bin/anton-fs mount YOUR_PROJECT ~/anton-workspace
 bin/anton-fs mount -backend fskit YOUR_PROJECT ~/anton-workspace
 ```
 
-On macOS 15.4+ with macFUSE 5+ and SSHFS 3.7.7+, add `-backend fskit` before `YOUR_PROJECT` to request the user-space backend. Enable macFUSE in **General → Login Items & Extensions → File System Extensions**. See the [macOS client](/anton-fs/developers/macos/) for details.
+On macOS 15.4+ with macFUSE 5+ and SSHFS 3.7.7+, add `-backend fskit` before `YOUR_PROJECT` to request the user-space backend. Enable macFUSE in **General → Login Items & Extensions → File System Extensions**. See the [macOS client](/swarm-file-system/developers/macos/) for details.
 
 The mounted root lists granted directories and is read-only. Work inside a writable grant such as `~/anton-workspace/frontend`, where your role permits it.
 
-Create an empty local mountpoint first and leave the mount command running. See the [Linux client](/anton-fs/developers/linux/) or [macOS client](/anton-fs/developers/macos/) for dependencies, login, unmounting, and troubleshooting. The alternative SFTP client works without FUSE.
+Create an empty local mountpoint first and leave the mount command running. See the [Linux client](/swarm-file-system/developers/linux/) or [macOS client](/swarm-file-system/developers/macos/) for dependencies, login, unmounting, and troubleshooting. The alternative SFTP client works without FUSE.
 
 :::note
 Port 2223 is bound only to localhost. Other laptops cannot connect directly; sharing over a LAN/VPN requires an explicit networking configuration change. Your Mac and OrbStack must stay running for clients to remain connected.

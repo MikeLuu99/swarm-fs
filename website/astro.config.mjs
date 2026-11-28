@@ -4,19 +4,19 @@ import starlight from '@astrojs/starlight';
 
 export default defineConfig({
 	site: 'https://mikeluu99.github.io',
-	base: '/anton-fs',
+	base: '/swarm-file-system',
 	integrations: [
 		starlight({
-			title: 'anton-fs',
+			title: 'swarm-file-system',
 			description: 'An RBAC filesystem for teams and AI agents, built on JuiceFS.',
 			editLink: {
-				baseUrl: 'https://github.com/MikeLuu99/anton-fs/edit/main/website/',
+				baseUrl: 'https://github.com/MikeLuu99/swarm-file-system/edit/main/website/',
 			},
 			components: {
 				ThemeProvider: './src/components/ThemeProvider.astro',
 			},
 			social: [
-				{ icon: 'github', label: 'GitHub', href: 'https://github.com/MikeLuu99/anton-fs' },
+				{ icon: 'github', label: 'GitHub', href: 'https://github.com/MikeLuu99/swarm-file-system' },
 			],
 			sidebar: [
 				{ label: 'Home', link: '/' },

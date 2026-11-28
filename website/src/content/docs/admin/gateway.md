@@ -9,8 +9,8 @@ This prototype uses administrator-approved SSH public keys. Browser SSO, an admi
 
 ## Prerequisites
 
-1. Follow the [storage guide](/anton-fs/admin/storage/) to prepare the worker's JuiceFS mount. Use `--no-internal` and grant subdirectories, never the JuiceFS volume root.
-2. Follow the [sandbox guide](/anton-fs/agents/sandbox/#worker-requirements) to prepare a runtime, source directories, and a delegated cgroup v2 parent. The supplied `deploy/Dockerfile.runtime` includes `/usr/local/bin/anton-fs`, which supplies the SFTP worker.
+1. Follow the [storage guide](/swarm-file-system/admin/storage/) to prepare the worker's JuiceFS mount. Use `--no-internal` and grant subdirectories, never the JuiceFS volume root.
+2. Follow the [sandbox guide](/swarm-file-system/agents/sandbox/#worker-requirements) to prepare a runtime, source directories, and a delegated cgroup v2 parent. The supplied `deploy/Dockerfile.runtime` includes `/usr/local/bin/anton-fs`, which supplies the SFTP worker.
 
 ## Create the host key and configuration
 
@@ -65,6 +65,6 @@ Session logs record the developer, project, public-key fingerprint, run director
 
 ## Hand off to developers
 
-Give each developer the gateway address, their username, project access, and the gateway **host public key**. They supply an approved SSH public key; their private key stays on their laptop. Point them to the [mount guide](/anton-fs/developers/mount/) and the [Linux](/anton-fs/developers/linux/) or [macOS](/anton-fs/developers/macos/) client setup.
+Give each developer the gateway address, their username, project access, and the gateway **host public key**. They supply an approved SSH public key; their private key stays on their laptop. Point them to the [mount guide](/swarm-file-system/developers/mount/) and the [Linux](/swarm-file-system/developers/linux/) or [macOS](/swarm-file-system/developers/macos/) client setup.
 
-For hosted options, see [local Docker / OrbStack](/anton-fs/admin/local-docker/) or [Fly.io deployment](/anton-fs/admin/fly/).
+For hosted options, see [local Docker / OrbStack](/swarm-file-system/admin/local-docker/) or [Fly.io deployment](/swarm-file-system/admin/fly/).

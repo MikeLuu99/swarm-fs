@@ -1,11 +1,11 @@
 ---
 title: Introduction
-description: What anton-fs is, what is implemented, and where to go next.
+description: What swarm-file-system is, what is implemented, and where to go next.
 ---
 
 import { CardGrid, LinkCard, Aside } from '@astrojs/starlight/components';
 
-**anton-fs is an RBAC filesystem built on top of JuiceFS for teams and AI agents.** It gives each user or agent a controlled view of a shared filesystem. An admin assigns roles that grant read-only or read/write access to directories. Linux workers enforce those grants with Bubblewrap and limit execution with cgroups v2. JuiceFS provides the underlying distributed filesystem.
+**swarm-file-system is an RBAC filesystem built on top of JuiceFS for teams and AI agents.** It gives each user or agent a controlled view of a shared filesystem. An admin assigns roles that grant read-only or read/write access to directories. Linux workers enforce those grants with Bubblewrap and limit execution with cgroups v2. JuiceFS provides the underlying distributed filesystem.
 
 The intended onboarding flow is: **admin assigns a role → developer signs in → mounts a project or connects an agent → works within the granted directories.**
 
@@ -19,12 +19,12 @@ The intended onboarding flow is: **admin assigns a role → developer signs in �
 ## Choose a path
 
 <CardGrid>
-	<LinkCard title="Build and test" href="/anton-fs/getting-started/build-and-test/" description="Build the CLI and run the disposable tests." />
-	<LinkCard title="How access control works" href="/anton-fs/getting-started/how-it-works/" description="Understand grants, roles, and the trust boundary." />
-	<LinkCard title="Connect real storage" href="/anton-fs/admin/storage/" description="Use PostgreSQL and Cloudflare R2 for persistence." />
-	<LinkCard title="Sign in and mount" href="/anton-fs/developers/mount/" description="Connect a developer laptop." />
-	<LinkCard title="Run agent code" href="/anton-fs/agents/run/" description="Use the trusted local launcher and sandbox." />
-	<LinkCard title="Roadmap" href="/anton-fs/reference/roadmap/" description="See the four connection methods and milestones." />
+	<LinkCard title="Build and test" href="/swarm-file-system/getting-started/build-and-test/" description="Build the CLI and run the disposable tests." />
+	<LinkCard title="How access control works" href="/swarm-file-system/getting-started/how-it-works/" description="Understand grants, roles, and the trust boundary." />
+	<LinkCard title="Connect real storage" href="/swarm-file-system/admin/storage/" description="Use PostgreSQL and Cloudflare R2 for persistence." />
+	<LinkCard title="Sign in and mount" href="/swarm-file-system/developers/mount/" description="Connect a developer laptop." />
+	<LinkCard title="Run agent code" href="/swarm-file-system/agents/run/" description="Use the trusted local launcher and sandbox." />
+	<LinkCard title="Roadmap" href="/swarm-file-system/reference/roadmap/" description="See the four connection methods and milestones." />
 </CardGrid>
 
 ## Choose your storage setup
@@ -39,7 +39,7 @@ A demo or test does not use Neon or R2. Adding secrets to `.env` does not switch
 
 The gateway serves whatever filesystem is underneath its configured project `Root`. It does not mount JuiceFS, initialize a volume, or load storage secrets when you run `serve`, `login`, or `mount`.
 
-For real persistence, an admin must mount the intended PostgreSQL/R2-backed JuiceFS volume on the Linux worker, then point the gateway's project paths at subdirectories of that mount. Demo files are not imported automatically. See [where your data lives](/anton-fs/admin/storage/#where-your-data-lives).
+For real persistence, an admin must mount the intended PostgreSQL/R2-backed JuiceFS volume on the Linux worker, then point the gateway's project paths at subdirectories of that mount. Demo files are not imported automatically. See [where your data lives](/swarm-file-system/admin/storage/#where-your-data-lives).
 
 ## Repository layout
 
