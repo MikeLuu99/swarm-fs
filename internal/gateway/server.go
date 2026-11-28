@@ -30,7 +30,7 @@ import (
 	"sync"
 	"time"
 
-	"anton-fs/internal/board"
+	"github.com/MikeLuu99/swarm-fs/internal/board"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -277,7 +277,7 @@ func (s Server) session(ctx context.Context, cfg *Config, a access, ch ssh.Chann
 			err = cfg.Runner.RunWithInput(ctx, spec, ch, ch, ch.Stderr())
 			if err != nil {
 				s.Log.Printf("mount session failed user=%s project=%s: %v", a.user, a.project, err)
-				_, _ = io.WriteString(ch.Stderr(), "anton-fs: mount session ended; contact the administrator if unexpected\n")
+				_, _ = io.WriteString(ch.Stderr(), "swarm-fs: mount session ended; contact the administrator if unexpected\n")
 			}
 			sendExit(ch, err)
 			return

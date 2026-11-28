@@ -1,6 +1,7 @@
 /bin/
 /anton-fs
 /anton
+/swarm-fs
 /swarm-file-system
 /config/storage.env
 .env

@@ -1,12 +1,12 @@
 # Local Astro dashboard
 
-The Swarm dashboard manages the gateway's existing RBAC policy: SSH public keys, identities, project memberships, roles, and directory grants. Astro builds static assets. The Go CLI serves the UI and its authenticated admin API on loopback. There is no dashboard database or production Node process.
+The swarm-fs dashboard manages the gateway's existing RBAC policy: SSH public keys, identities, project memberships, roles, and directory grants. Astro builds static assets. The Go CLI serves the UI and its authenticated admin API on loopback. There is no dashboard database or production Node process.
 
 The public documentation site remains in `website/`. The local application is in `dashboard/`. It is not published with the GitHub Pages documentation.
 
 ## Start
 
-First configure the local host with `swarm-file-system host init` as described in the [local hosting guide](local-docker.md). Then, from the repository root:
+First configure the local host with `swarm-fs host init` as described in the [local hosting guide](local-docker.md). Then, from the repository root:
 
 ```sh
 make dashboard
@@ -14,16 +14,16 @@ make dashboard
 
 This builds the Go CLI, installs the dashboard's locked Node dependencies, builds Astro, and starts `http://127.0.0.1:8787`. Node must satisfy the pinned Astro package's requirements. You need Node to build the UI, not to serve it.
 
-If you started your worker with an earlier CLI or `make local-up`, run the current `bin/swarm-file-system host up` once before you apply dashboard changes. It upgrades the policy mount and can disconnect existing mounts. The dashboard remains usable for viewing and drafting policy without restarting the worker.
+If you started your worker with an earlier CLI or `make local-up`, run the current `bin/swarm-fs host up` once before you apply dashboard changes. It upgrades the policy mount and can disconnect existing mounts. The dashboard remains usable for viewing and drafting policy without restarting the worker.
 
 The terminal prints a random admin access code. Enter it in the dashboard. The code belongs to this server launch. Keep it private. Leave the command running and use Ctrl-C to stop it. Filesystem clients and the Docker worker have independent lifecycles. Closing the dashboard does not stop either.
 
 After the first build:
 
 ```sh
-bin/swarm-file-system dashboard
+bin/swarm-fs dashboard
 # Select a different local deployment or dashboard port:
-bin/swarm-file-system dashboard --state-dir /absolute/path/to/state --listen 127.0.0.1:8789
+bin/swarm-fs dashboard --state-dir /absolute/path/to/state --listen 127.0.0.1:8789
 ```
 
 `--assets /absolute/path/to/dashboard/dist` locates the built frontend when you run outside the checkout. The server rejects a non-loopback listen address. This prototype is for the trusted administrator of a local development host. Do not expose it through a public reverse proxy or tunnel.
@@ -50,14 +50,14 @@ For the default local deployment, the dashboard then confirms delivery to the ru
 
 The saved-policy banner keeps a failed-delivery warning visible after a page reload. **Deliver saved policy** retries delivery after review, without requiring another edit. On dashboard restart, the dashboard marks delivery as unverified. It does not assume the saved policy matches the running worker.
 
-Deployments initialized with the current CLI bind the private configuration directory read-only into the trusted controller. Atomic file replacements stay visible through this directory mount. For an earlier deployment that only copies a Compose secret, run `swarm-file-system host up` once with the current CLI. This upgrades the generated Compose configuration, builds the current worker, and recreates the container. It can disconnect mounts. The dashboard does not report delivery to an older worker as successful. Its next restart could restore a stale policy. Upgrade first, then review and deliver the saved policy.
+Deployments initialized with the current CLI bind the private configuration directory read-only into the trusted controller. Atomic file replacements stay visible through this directory mount. For an earlier deployment that only copies a Compose secret, run `swarm-fs host up` once with the current CLI. This upgrades the generated Compose configuration, builds the current worker, and recreates the container. It can disconnect mounts. The dashboard does not report delivery to an older worker as successful. Its next restart could restore a stale policy. Upgrade first, then review and deliver the saved policy.
 
 If you previously used `make local-up`, the CLI's private configuration is a copy of the old `bin/local` configuration. Use the CLI deployment consistently after adoption. Do not alternate between independently edited policy copies.
 
 For an explicitly selected policy file, without Docker delivery:
 
 ```sh
-bin/swarm-file-system dashboard --config /absolute/path/gateway.json
+bin/swarm-fs dashboard --config /absolute/path/gateway.json
 ```
 
 The dashboard only saves that file. A separately managed gateway must actually read it for permissions to change. The response does not claim Docker delivery.

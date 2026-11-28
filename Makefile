@@ -3,6 +3,7 @@ GOLANGCI_LINT ?= $(if $(wildcard bin/golangci-lint),bin/golangci-lint,golangci-l
 .PHONY: build test vet lint lint-fmt fmt worker-build worker-check test-linux test-deploy local-up local-down local-status local-logs dashboard-build dashboard-check dashboard
 
 build:
+	go build -o bin/swarm-fs .
 	go build -o bin/swarm-file-system .
 	go build -o bin/anton .
 	go build -o bin/anton-fs .
@@ -28,7 +29,7 @@ dashboard-check:
 	npm --prefix dashboard run check
 
 dashboard: build dashboard-build
-	bin/swarm-file-system dashboard
+	bin/swarm-fs dashboard
 
 fmt:
 	go fmt ./...

@@ -1,12 +1,12 @@
-# swarm-file-system roadmap and connection timeline
+# swarm-fs roadmap and connection timeline
 
 The project will provide **four ways to connect to the same RBAC filesystem**.
 This is a proposed milestone order, not a dated delivery commitment.
 
 | Milestone | Connection method | User experience | Current status |
 | --- | --- | --- | --- |
-| 1 — current | **swarm-file-system CLI** | A local filesystem for your application. | Prototype implemented on Linux and macOS through SSH/SFTP + SSHFS. |
-| 2 — next | **swarm-file-system SDK** | Read files directly from your application. | Planned; no public application SDK/API yet. |
+| 1 — current | **swarm-fs CLI** | A local filesystem for your application. | Prototype implemented on Linux and macOS through SSH/SFTP + SSHFS. |
+| 2 | **swarm-fs SDK** | Read files directly from your application. | Planned; no public application SDK/API yet. |
 | 3 | **Kubernetes CSI** | Persistent volumes for your cluster. | Planned; no anton-fs CSI integration yet. |
 | 4 | **S3 API** | Connect with your SDK or the AWS CLI. | Planned; no RBAC-aware S3 endpoint yet. |
 
@@ -23,6 +23,27 @@ This is a proposed milestone order, not a dated delivery commitment.
   against the configured remote volume.
 - [ ] Publish packaged client releases and simplify installation/onboarding.
 - [ ] Improve session expiry/reconnect UX while preserving revocation behavior.
+
+## Milestone 1.1: Caching and performance — in progress
+
+Caching applies across the four connection methods. Deliver the worker read-cache
+milestone before the SDK; evaluate client and multi-worker caching later. See the
+[caching design and Archil research](website/src/content/docs/reference/caching.md).
+
+- [ ] C1: Benchmark cold/warm repository reads, agent handoffs, and training data;
+  measure latency, R2 requests/bytes, metadata queries, memory, and cache use.
+- [x] C1: Add an optional persistent worker cache volume and explicit capacity,
+  free-space, buffer, and readahead settings using upstream JuiceFS.
+- [x] C1: Test cache loss, disk pressure, container recreation, and RBAC boundaries;
+  keep asynchronous writeback disabled.
+- [ ] C2: Add role-authorized prefetch, byte/concurrency/deadline budgets,
+  cancellation, and admin cache status; preserve `--no-internal`.
+- [ ] C3: Define and test freshness profiles for collaboration and immutable
+  training data, including changed files and newly created directory entries.
+- [ ] C4: Evaluate scoped client caching, refresh/handoff controls, reconnects,
+  and revocation behavior; worker caching alone does not remove client RTT.
+- [ ] C5: Evaluate shared caching across workers only after measurements justify
+  the cost; assess replicated writeback durability separately.
 
 ## Milestone 2: Application and agent SDK
 

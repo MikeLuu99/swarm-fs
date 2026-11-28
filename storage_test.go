@@ -33,6 +33,19 @@ func TestStorageSetup(t *testing.T) {
 		wantFailure                bool
 	}{
 		{name: "check", action: "check"},
+		{name: "cache overrides", action: "mount", change: "JUICEFS_CACHE_SIZE_MB=32\nJUICEFS_BUFFER_SIZE_MB=16\nJUICEFS_MAX_READAHEAD_MB=0\nJUICEFS_PREFETCH=0\nJUICEFS_CACHE_FREE_SPACE_RATIO=0.25"},
+		{name: "cache can be disabled", action: "mount", change: "JUICEFS_CACHE_SIZE_MB=0"},
+		{name: "negative cache size", action: "mount", change: "JUICEFS_CACHE_SIZE_MB=-1", wantFailure: true},
+		{name: "noninteger buffer", action: "mount", change: "JUICEFS_BUFFER_SIZE_MB=3.5", wantFailure: true},
+		{name: "zero buffer", action: "mount", change: "JUICEFS_BUFFER_SIZE_MB=0", wantFailure: true},
+		{name: "unbounded prefetch", action: "mount", change: "JUICEFS_PREFETCH=65", wantFailure: true},
+		{name: "excessive readahead", action: "mount", change: "JUICEFS_MAX_READAHEAD_MB=65", wantFailure: true},
+		{name: "invalid free space ratio", action: "mount", change: "JUICEFS_CACHE_FREE_SPACE_RATIO=1.0", wantFailure: true},
+		{name: "zero free space", action: "mount", change: "JUICEFS_CACHE_FREE_SPACE_RATIO=0.0", wantFailure: true},
+		{name: "bad cache value redacted", action: "mount", change: "JUICEFS_CACHE_SIZE_MB='private-invalid-value'", wantFailure: true},
+		{name: "root cache", action: "mount", change: "JUICEFS_CACHE_DIR=/", wantFailure: true},
+		{name: "cache parent of mount", action: "mount", change: "JUICEFS_CACHE_DIR=$(dirname \"$JUICEFS_MOUNTPOINT\")", wantFailure: true},
+		{name: "unclean cache", action: "mount", change: "JUICEFS_CACHE_DIR=/tmp/../srv/juicefs/cache", wantFailure: true},
 		{name: "format is explicit", action: "format-new"},
 		{name: "mount existing volume", action: "mount"},
 		{name: "missing R2 credentials", action: "format-new", change: "unset SECRET_KEY", wantFailure: true},
@@ -88,7 +101,7 @@ test "${META_PASSWORD:-}" = "$MOCK_PASSWORD"
 				t.Fatalf("error=%v output=%s", err, out)
 			}
 			data, readErr := os.ReadFile(calls)
-			for _, secret := range []string{password, "object-access-key", "object-secret-key"} {
+			for _, secret := range []string{password, "object-access-key", "object-secret-key", "private-invalid-value"} {
 				if strings.Contains(string(data), secret) || strings.Contains(string(out), secret) {
 					t.Fatal("credential appeared in arguments or helper output")
 				}
@@ -107,8 +120,27 @@ test "${META_PASSWORD:-}" = "$MOCK_PASSWORD"
 				if !strings.HasPrefix(args, "format\x00--no-update\x00--storage\x00s3\x00--bucket\x00https://account.r2.cloudflarestorage.com/agent-data\x00") {
 					t.Fatalf("wrong format arguments: %q", args)
 				}
-			} else if !strings.HasPrefix(args, "mount\x00--no-internal\x00--backup-meta\x000\x00--cache-dir\x00") {
-				t.Fatalf("wrong mount arguments: %q", args)
+			} else {
+				if !strings.HasPrefix(args, "mount\x00--no-internal\x00--backup-meta\x000\x00--cache-dir\x00") {
+					t.Fatalf("wrong mount arguments: %q", args)
+				}
+				for _, flag := range []string{"--writeback=false\x00", "--open-cache=0\x00"} {
+					if !strings.Contains(args, flag) {
+						t.Fatal("unsafe cache write/metadata policy")
+					}
+				}
+				expected := map[string]string{"--cache-size": "1024M", "--free-space-ratio": "0.2", "--buffer-size": "64M", "--max-readahead": "8M", "--prefetch": "1"}
+				if tc.name == "cache overrides" {
+					expected = map[string]string{"--cache-size": "32M", "--free-space-ratio": "0.25", "--buffer-size": "16M", "--max-readahead": "0M", "--prefetch": "0"}
+				}
+				if tc.name == "cache can be disabled" {
+					expected["--cache-size"] = "0M"
+				}
+				for flag, value := range expected {
+					if !strings.Contains(args, flag+"\x00"+value+"\x00") {
+						t.Fatalf("missing budget %s=%s", flag, value)
+					}
+				}
 			}
 		})
 	}

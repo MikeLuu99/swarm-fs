@@ -16,14 +16,14 @@ For other distributions, install the equivalent packages. `/dev/fuse` must be av
 
 ## Authenticate and mount
 
-The admin supplies the gateway address, username, project, and host public key. See the [shared setup](/swarm-file-system/developers/mount/#shared-setup-cli-identity-and-login) for key and profile details.
+The admin supplies the gateway address, username, project, and host public key. See the [shared setup](/swarm-fs/developers/mount/#shared-setup-cli-identity-and-login) for key and profile details.
 
 ```sh
-bin/anton-fs login -server fs.company.com:2222 -user alice \
+bin/swarm-fs login -server fs.company.com:2222 -user alice \
   -identity "$HOME/.ssh/anton-fs" -host-key ./anton-fs-host-key.pub
-bin/anton-fs projects
+bin/swarm-fs projects
 mkdir -p "$HOME/acme"
-bin/anton-fs mount acme "$HOME/acme"
+bin/swarm-fs mount acme "$HOME/acme"
 ```
 
 Leave the command running. From another terminal, use a granted directory:
@@ -41,10 +41,10 @@ First leave the mounted directory. Close open files. Then run:
 
 ```sh
 cd ~
-/absolute/path/to/swarm-file-system/bin/anton-fs unmount "$HOME/acme"
+/absolute/path/to/swarm-fs/bin/swarm-fs unmount "$HOME/acme"
 ```
 
-If the mount is busy, close terminals and editor windows that use the mount. Then retry. Never delete the mountpoint to unmount it. See [troubleshooting](/swarm-file-system/developers/troubleshooting/) for the full table.
+If the mount is busy, close terminals and editor windows that use the mount. Then retry. Never delete the mountpoint to unmount it. See [troubleshooting](/swarm-fs/developers/troubleshooting/) for the full table.
 
 ## Verification
 

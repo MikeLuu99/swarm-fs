@@ -33,10 +33,10 @@ import (
 	"strings"
 	"testing"
 
-	"anton-fs/internal/board"
-	"anton-fs/internal/gateway"
-	"anton-fs/internal/localhost"
-	"anton-fs/internal/mountclient"
+	"github.com/MikeLuu99/swarm-fs/internal/board"
+	"github.com/MikeLuu99/swarm-fs/internal/gateway"
+	"github.com/MikeLuu99/swarm-fs/internal/localhost"
+	"github.com/MikeLuu99/swarm-fs/internal/mountclient"
 )
 
 func localHostFixture(t *testing.T) (*gatewayFixture, localhost.Options) {
@@ -407,6 +407,18 @@ func TestLocalHostUpUpgradesLegacyPolicyMount(t *testing.T) {
 	if err := localhost.Init(t.Context(), o); err != nil {
 		t.Fatal(err)
 	}
+	host, err := localhost.Load(o.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.PersistentCache = false
+	hostData, err := json.Marshal(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(o.Dir, "host.json"), hostData, 0600); err != nil {
+		t.Fatal(err)
+	}
 	file := filepath.Join(o.Dir, "compose.json")
 	data, _ := os.ReadFile(file)
 	var doc map[string]any
@@ -478,5 +490,150 @@ printf '{"NextCursor":0,"Replayed":false}\n'
 	var got board.AdminRequest
 	if json.Unmarshal(data, &got) != nil || got != request {
 		t.Fatal("board input changed")
+	}
+}
+
+func TestLocalHostPersistentCacheUpgrade(t *testing.T) {
+	_, o := localHostFixture(t)
+	t.Setenv("JUICEFS_CACHE_SIZE_MB", "999") // Only the explicit storage file is authoritative.
+	if err := localhost.Init(t.Context(), o); err != nil {
+		t.Fatal(err)
+	}
+	host, err := localhost.Load(o.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storage, err := os.ReadFile(filepath.Join(o.Dir, "storage.secret"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !host.PersistentCache || !bytes.Contains(storage, []byte("JUICEFS_CACHE_SIZE_MB='1024'")) {
+		t.Fatal("new deployment lacks explicit cache defaults")
+	}
+	file := filepath.Join(o.Dir, "compose.json")
+	read := func() map[string]any {
+		t.Helper()
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(data, &doc); err != nil {
+			t.Fatal(err)
+		}
+		return doc
+	}
+	write := func(path string, v any) {
+		t.Helper()
+		data, err := json.MarshalIndent(v, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func(doc map[string]any) int {
+		n := 0
+		for _, value := range doc["services"].(map[string]any)["gateway"].(map[string]any)["volumes"].([]any) {
+			if value.(map[string]any)["target"] == "/var/cache/anton-fs" {
+				n++
+			}
+		}
+		return n
+	}
+	doc := read()
+	if count(doc) != 1 || doc["volumes"].(map[string]any)["read_cache"].(map[string]any)["name"] != "swarm-cache-"+host.BoardNamespace {
+		t.Fatal("cache volume has no stable private namespace")
+	}
+	// Model an older generated deployment with no persistent cache.
+	host.PersistentCache = false
+	write(filepath.Join(o.Dir, "host.json"), host)
+	service := doc["services"].(map[string]any)["gateway"].(map[string]any)
+	var volumes []any
+	for _, value := range service["volumes"].([]any) {
+		if value.(map[string]any)["target"] != "/var/cache/anton-fs" {
+			volumes = append(volumes, value)
+		}
+	}
+	service["volumes"] = volumes
+	service["mem_limit"] = "2g"
+	delete(doc["volumes"].(map[string]any), "read_cache")
+	write(file, doc)
+	fake := t.TempDir()
+	record := filepath.Join(fake, "called")
+	if err := os.WriteFile(filepath.Join(fake, "docker"), []byte("#!/bin/sh\nprintf called > \"$SWARM_CACHE_CALLED\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", fake+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("SWARM_CACHE_CALLED", record)
+	up := func() {
+		t.Helper()
+		if err := localhost.Run(t.Context(), o.Dir, "up", false, false, io.Discard, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+	}
+	up()
+	if count(read()) != 0 {
+		t.Fatal("legacy cache settings changed without opt-in")
+	}
+	if err := localhost.EnableCache(o.Dir); err != nil {
+		t.Fatal(err)
+	}
+	up()
+	first, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	up()
+	second, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(first, second) || count(read()) != 1 || read()["services"].(map[string]any)["gateway"].(map[string]any)["mem_limit"] != "2g" {
+		t.Fatal("cache setup is not stable or lost unrelated settings")
+	}
+	after, err := os.ReadFile(filepath.Join(o.Dir, "storage.secret"))
+	if err != nil || !bytes.Equal(storage, after) {
+		t.Fatal("cache upgrade changed private storage settings")
+	}
+	doc = read()
+	service = doc["services"].(map[string]any)["gateway"].(map[string]any)
+	for _, value := range service["volumes"].([]any) {
+		m := value.(map[string]any)
+		if m["target"] == "/var/cache/anton-fs" {
+			m["source"] = "custom-existing-volume"
+		}
+	}
+	write(file, doc)
+	if err := os.Remove(record); err != nil {
+		t.Fatal(err)
+	}
+	if err := localhost.Run(t.Context(), o.Dir, "up", false, false, io.Discard, io.Discard); err == nil {
+		t.Fatal("custom cache was replaced")
+	}
+	if _, err := os.Stat(record); !os.IsNotExist(err) {
+		t.Fatal("Docker ran despite a cache storage conflict")
+	}
+}
+
+func TestLocalHostCacheBudgetValidation(t *testing.T) {
+	for _, setting := range []string{"JUICEFS_BUFFER_SIZE_MB=0", "JUICEFS_PREFETCH=65", "JUICEFS_CACHE_SIZE_MB=-1", "JUICEFS_MAX_READAHEAD_MB=100", "JUICEFS_CACHE_FREE_SPACE_RATIO=1", "JUICEFS_CACHE_SIZE_MB=private-invalid-value"} {
+		t.Run(strings.Split(setting, "=")[0], func(t *testing.T) {
+			_, o := localHostFixture(t)
+			data, err := os.ReadFile(o.Env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(o.Env, append(data, []byte(setting+"\n")...), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := localhost.Init(t.Context(), o); err == nil || strings.Contains(err.Error(), "private-invalid-value") {
+				t.Fatal("invalid or private cache budget accepted/leaked")
+			}
+			if _, err := os.Stat(o.Dir); !os.IsNotExist(err) {
+				t.Fatal("invalid cache budget created deployment state")
+			}
+		})
 	}
 }

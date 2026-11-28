@@ -10,7 +10,7 @@ test("local admin can manage keys, memberships, and role grants", async ({
   const key = await readFile("test-results/public-key.txt", "utf8");
   await page.goto("/");
   await expect(
-    page.getByRole("heading", { name: "Welcome to Swarm" }),
+    page.getByRole("heading", { name: "Welcome to swarm-fs" }),
   ).toBeVisible();
   await page.locator("#access-code").fill("wrong-code");
   await page.getByRole("button", { name: "Open dashboard" }).click();
@@ -164,6 +164,6 @@ test("local admin can manage keys, memberships, and role grants", async ({
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await expect(
-    page.getByRole("heading", { name: "Welcome to Swarm" }),
+    page.getByRole("heading", { name: "Welcome to swarm-fs" }),
   ).toBeVisible();
 });

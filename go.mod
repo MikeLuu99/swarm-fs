@@ -1,4 +1,4 @@
-module anton-fs
+module github.com/MikeLuu99/swarm-fs
 
 go 1.26.0
 

@@ -38,9 +38,9 @@ import (
 	"sync"
 	"time"
 
-	"anton-fs/internal/board"
-	"anton-fs/internal/gateway"
-	"anton-fs/pkg/sandbox"
+	"github.com/MikeLuu99/swarm-fs/internal/board"
+	"github.com/MikeLuu99/swarm-fs/internal/gateway"
+	"github.com/MikeLuu99/swarm-fs/pkg/sandbox"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -277,7 +277,7 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 			response, err = store.Handle(ctx, input.Project, board.Actor{Name: "local-admin", Kind: "admin"}, input.Request)
 		}
 	} else {
-		fail(w, 503, "The message board is not enabled. Start or upgrade the local worker with swarm-file-system host up.")
+		fail(w, 503, "The message board is not enabled. Start or upgrade the local worker with swarm-fs host up.")
 		return
 	}
 	if err != nil {
@@ -351,7 +351,7 @@ func (s *Server) update(w http.ResponseWriter, r *http.Request) {
 		if applied {
 			message = "Policy saved and delivered to the gateway. Affected sessions are revoked within 2 seconds."
 		} else if publishErr != nil {
-			message = "Policy saved locally, but delivery is unconfirmed. Run swarm-file-system host up to start or upgrade the worker, then retry delivery. This may disconnect existing mounts."
+			message = "Policy saved locally, but delivery is unconfirmed. Run swarm-fs host up to start or upgrade the worker, then retry delivery. This may disconnect existing mounts."
 		} else {
 			message = "Policy saved locally. Start the local worker to enforce it."
 		}

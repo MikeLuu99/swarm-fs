@@ -26,7 +26,7 @@ import (
 	"testing"
 	"time"
 
-	"anton-fs/internal/mountclient"
+	"github.com/MikeLuu99/swarm-fs/internal/mountclient"
 
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
@@ -160,6 +160,14 @@ func TestMountGatewayIntegration(t *testing.T) {
 	}
 	if err := back.Remove("/frontend/source"); err == nil {
 		t.Fatal("read-only remove succeeded")
+	}
+	// Warming a private file on the shared worker must not authorize another role.
+	if data, err := os.ReadFile(filepath.Join(p.Root, "backend/secret")); err != nil || string(data) != "backend" {
+		t.Fatal("private-file cache warmup failed")
+	}
+	if file, err := front.Open("/backend/secret"); err == nil {
+		_ = file.Close()
+		t.Fatal("warm cache exposed another role's private data")
 	}
 	if _, err := front.Stat("/backend"); err == nil {
 		t.Fatal("ungranted directory exposed")

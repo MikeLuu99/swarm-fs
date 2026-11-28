@@ -32,6 +32,9 @@ def make_bundle(env, gateway, host_key):
     settings = {name: env[name] for name in STORAGE_KEYS}
     settings.update(JUICEFS_BIN="/usr/local/bin/juicefs", JUICEFS_MOUNTPOINT="/srv/juicefs",
                     JUICEFS_CACHE_DIR="/var/cache/anton-fs")
+    for name in ("JUICEFS_CACHE_SIZE_MB", "JUICEFS_CACHE_FREE_SPACE_RATIO", "JUICEFS_BUFFER_SIZE_MB", "JUICEFS_MAX_READAHEAD_MB", "JUICEFS_PREFETCH"):
+        if env.get(name):
+            settings[name] = env[name]
     storage = "".join(f"{name}={shlex.quote(value)}\n" for name, value in settings.items())
     cfg = copy.deepcopy(gateway)
     if not cfg.get("Users") or not cfg.get("Projects"):

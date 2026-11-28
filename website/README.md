@@ -1,6 +1,6 @@
-# swarm-file-system documentation
+# swarm-fs documentation
 
-This directory contains the Starlight documentation site for swarm-file-system. The site
+This directory contains the Starlight documentation site for swarm-fs. The site
 uses the Markdown and MDX files in `src/content/docs/`. The source guides under
 the repository's `docs/` directory remain the detailed reference guides.
 
@@ -33,7 +33,7 @@ with `astro dev status`, `astro dev logs`, and `astro dev stop`.
 
 ## Deployment
 
-GitHub Pages publishes the site at <https://mikeluu99.github.io/swarm-file-system/> from
+GitHub Pages publishes the site at <https://mikeluu99.github.io/swarm-fs/> from
 the repository's `gh-pages` branch. After you change content, run this command
 from the repository root:
 

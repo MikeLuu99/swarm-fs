@@ -30,7 +30,7 @@ import (
 	"syscall"
 	"time"
 
-	"anton-fs/pkg/sandbox"
+	"github.com/MikeLuu99/swarm-fs/pkg/sandbox"
 )
 
 func main() {
@@ -49,7 +49,7 @@ func run() error {
 	timeout := flag.Duration("timeout", 5*time.Minute, "maximum task duration")
 	flag.Parse()
 	if *config == "" || *agent == "" || *timeout <= 0 || flag.NArg() == 0 {
-		return fmt.Errorf("usage: swarm-file-system -config policy.json -agent NAME [-timeout 5m] -- /bin/sh -c 'command'")
+		return fmt.Errorf("usage: swarm-fs -config policy.json -agent NAME [-timeout 5m] -- /bin/sh -c 'command'")
 	}
 	f, err := os.Open(*config)
 	if err != nil {

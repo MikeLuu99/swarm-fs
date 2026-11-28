@@ -31,4 +31,4 @@ The global deadline was **05:39:54 UTC**. The recorded stop was **05:37:57 UTC**
 
 The project, state files, and board history remain available for inspection in the local dashboard's project selector. Ignored local evidence (hashes, state verification, denials, and report JSON) is under `bin/collaboration-20261128T053449Z-4e11d0/`. Do not commit the private SSH keys there. The Mac mount was reconnected after the worker upgrade.
 
-The **gateway workers** used Bubblewrap and cgroup v2. Codex's host tool processes were trusted orchestration. The controller did not move them into an OS sandbox. See [stateful agent behavior and halt rules](/swarm-file-system/agents/stateful/).
+The **gateway workers** used Bubblewrap and cgroup v2. Codex's host tool processes were trusted orchestration. The controller did not move them into an OS sandbox. See [stateful agent behavior and halt rules](/swarm-fs/agents/stateful/).

@@ -43,6 +43,12 @@ class BundleTests(unittest.TestCase):
                                 capture_output=True, check=True)
         self.assertEqual(result.stdout.decode(), self.env["META_PASSWORD"])
 
+    def test_cache_budgets_are_forwarded(self):
+        self.env.update(JUICEFS_CACHE_SIZE_MB="512", JUICEFS_BUFFER_SIZE_MB="32", JUICEFS_MAX_READAHEAD_MB="4")
+        bundle = prepare.make_bundle(self.env, self.cfg, b"key")
+        for key in ("JUICEFS_CACHE_SIZE_MB", "JUICEFS_BUFFER_SIZE_MB", "JUICEFS_MAX_READAHEAD_MB"):
+            self.assertIn(f"{key}={self.env[key]}\n".encode(), bundle["storage.secret"])
+
     def test_reject_scope_escape_and_volume_root(self):
         for path in ("/elsewhere/data", "/old/mount", "/old/mount/../escape", "/old/mount/team/./data"):
             with self.subTest(path=path):

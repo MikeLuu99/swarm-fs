@@ -2,13 +2,13 @@
 title: Local admin dashboard
 ---
 
-The Swarm dashboard manages the gateway's existing RBAC policy. The policy covers SSH public keys, identities, project memberships, roles, and directory grants. Astro builds static assets. The Go CLI serves the UI and its authenticated admin API on loopback. There is no dashboard database or production Node process.
+The swarm-fs dashboard manages the gateway's existing RBAC policy. The policy covers SSH public keys, identities, project memberships, roles, and directory grants. Astro builds static assets. The Go CLI serves the UI and its authenticated admin API on loopback. There is no dashboard database or production Node process.
 
 The public documentation site remains in `website/`. The local application is in `dashboard/`. It is not published with the GitHub Pages documentation.
 
 ## Start
 
-First configure the local host with `swarm-file-system host init`, as described in the [local hosting guide](/swarm-file-system/admin/local-docker/). Then run the following from the repository root:
+First configure the local host with `swarm-fs host init`, as described in the [local hosting guide](/swarm-fs/admin/local-docker/). Then run the following from the repository root:
 
 ```sh
 make dashboard
@@ -16,7 +16,7 @@ make dashboard
 
 This command builds the Go CLI. It installs the dashboard's locked Node dependencies. It builds Astro and starts `http://127.0.0.1:8787`. Node must satisfy the pinned Astro package's requirements. Node is needed to build the UI. It is not needed to serve the UI.
 
-If an earlier CLI or `make local-up` started the worker, run the current `bin/swarm-file-system host up` once. Do this before you apply dashboard changes. That command upgrades the policy mount. It can disconnect existing mounts. The dashboard remains usable for viewing and drafting policy without a worker restart.
+If an earlier CLI or `make local-up` started the worker, run the current `bin/swarm-fs host up` once. Do this before you apply dashboard changes. That command upgrades the policy mount. It can disconnect existing mounts. The dashboard remains usable for viewing and drafting policy without a worker restart.
 
 The terminal prints a random admin access code. Enter it in the dashboard. The code belongs to this server launch. Keep it private. Leave the command running. Use Ctrl-C to stop it.
 
@@ -25,9 +25,9 @@ Filesystem clients and the Docker worker have independent lifecycles. Closing th
 After the first build:
 
 ```sh
-bin/swarm-file-system dashboard
+bin/swarm-fs dashboard
 # Select a different local deployment or dashboard port:
-bin/swarm-file-system dashboard --state-dir /absolute/path/to/state --listen 127.0.0.1:8789
+bin/swarm-fs dashboard --state-dir /absolute/path/to/state --listen 127.0.0.1:8789
 ```
 
 `--assets /absolute/path/to/dashboard/dist` locates the built frontend. Use it when you run outside the checkout. The server rejects a non-loopback listen address. This prototype is for the trusted administrator of a local development host. Do not expose it through a public reverse proxy or tunnel.
@@ -60,7 +60,7 @@ The saved-policy banner keeps a failed-delivery warning visible after a page rel
 
 Deployments initialized with the current CLI bind the private configuration directory read-only into the trusted controller. Atomic file replacements stay visible through this directory mount.
 
-For an earlier deployment that only copies a Compose secret, run `swarm-file-system host up` once with the current CLI. That command upgrades the generated Compose configuration. It builds the current worker and recreates the container. It can disconnect mounts.
+For an earlier deployment that only copies a Compose secret, run `swarm-fs host up` once with the current CLI. That command upgrades the generated Compose configuration. It builds the current worker and recreates the container. It can disconnect mounts.
 
 The dashboard does not report delivery to an older worker as successful. That worker's next restart could restore a stale policy. Upgrade first. Then review and deliver the saved policy.
 
@@ -69,7 +69,7 @@ If you previously used `make local-up`, the CLI's private configuration is a cop
 For an explicitly selected policy file, with no Docker delivery:
 
 ```sh
-bin/swarm-file-system dashboard --config /absolute/path/gateway.json
+bin/swarm-fs dashboard --config /absolute/path/gateway.json
 ```
 
 The dashboard only saves that file. A separately managed gateway must read that file for permissions to change. The response does not claim Docker delivery.
@@ -99,6 +99,6 @@ The Go tests cover unauthenticated requests, cross-origin writes, Host checks, s
 
 ## Message boards and agent state
 
-The **Message board** page provides project channels, plain-text messages, and threads. The system attributes posts to `local-admin`. SSH clients post as their own verified identity. The embedded SQLite database lives on the worker's separate persistent local volume. See [message boards](/swarm-file-system/agents/board/) for CLI commands, backups, and the single-worker limitation.
+The **Message board** page provides project channels, plain-text messages, and threads. The system attributes posts to `local-admin`. SSH clients post as their own verified identity. The embedded SQLite database lives on the worker's separate persistent local volume. See [message boards](/swarm-fs/agents/board/) for CLI commands, backups, and the single-worker limitation.
 
-The trusted project policy sets private agent state with `StateRoot`. This setting is outside role-granted data. The dashboard preserves this infrastructure setting. A browser role edit cannot change the state root. The access explorer recognizes `/state` for members of state-enabled projects. See [stateful agents](/swarm-file-system/agents/stateful/) for persistence and restart behavior.
+The trusted project policy sets private agent state with `StateRoot`. This setting is outside role-granted data. The dashboard preserves this infrastructure setting. A browser role edit cannot change the state root. The access explorer recognizes `/state` for members of state-enabled projects. See [stateful agents](/swarm-fs/agents/stateful/) for persistence and restart behavior.

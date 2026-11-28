@@ -1,11 +1,11 @@
 ---
 title: Introduction
-description: What swarm-file-system is, what is ready, and which page to read next.
+description: What swarm-fs is, what is ready, and which page to read next.
 ---
 
 import { CardGrid, LinkCard, Aside } from '@astrojs/starlight/components';
 
-**swarm-file-system is an RBAC filesystem for teams and AI agents that uses JuiceFS.** It gives each user or agent a controlled view of a shared filesystem. An admin assigns roles. Each role grants read-only or read/write access to directories. Linux workers enforce these grants with Bubblewrap. The workers limit execution with cgroups v2. JuiceFS provides the distributed filesystem underneath.
+**swarm-fs is an RBAC filesystem for teams and AI agents that uses JuiceFS.** It gives each user or agent a controlled view of a shared filesystem. An admin assigns roles. Each role grants read-only or read/write access to directories. Linux workers enforce these grants with Bubblewrap. The workers limit execution with cgroups v2. JuiceFS provides the distributed filesystem underneath.
 
 The onboarding flow has four steps. An admin assigns a role. A developer signs in. The developer mounts a project or connects an agent. The developer works within the granted directories.
 
@@ -20,13 +20,13 @@ The onboarding flow has four steps. An admin assigns a role. A developer signs i
 ## Choose a path
 
 <CardGrid>
-	<LinkCard title="Build and test" href="/swarm-file-system/getting-started/build-and-test/" description="Build the CLI and run the disposable tests." />
-	<LinkCard title="How access control works" href="/swarm-file-system/getting-started/how-it-works/" description="Understand grants, roles, and the trust boundary." />
-	<LinkCard title="Connect real storage" href="/swarm-file-system/admin/storage/" description="Use PostgreSQL and Cloudflare R2 to store data." />
-	<LinkCard title="Manage access locally" href="/swarm-file-system/admin/dashboard/" description="Review and apply SSH-key, membership, and directory-permission changes." />
-	<LinkCard title="Sign in and mount" href="/swarm-file-system/developers/mount/" description="Connect a developer laptop." />
-	<LinkCard title="Run agent code" href="/swarm-file-system/agents/run/" description="Use the trusted local launcher and sandbox." />
-	<LinkCard title="Roadmap" href="/swarm-file-system/reference/roadmap/" description="See the four connection methods and milestones." />
+	<LinkCard title="Build and test" href="/swarm-fs/getting-started/build-and-test/" description="Build the CLI and run the disposable tests." />
+	<LinkCard title="How access control works" href="/swarm-fs/getting-started/how-it-works/" description="Understand grants, roles, and the trust boundary." />
+	<LinkCard title="Connect real storage" href="/swarm-fs/admin/storage/" description="Use PostgreSQL and Cloudflare R2 to store data." />
+	<LinkCard title="Manage access locally" href="/swarm-fs/admin/dashboard/" description="Review and apply SSH-key, membership, and directory-permission changes." />
+	<LinkCard title="Sign in and mount" href="/swarm-fs/developers/mount/" description="Connect a developer laptop." />
+	<LinkCard title="Run agent code" href="/swarm-fs/agents/run/" description="Use the trusted local launcher and sandbox." />
+	<LinkCard title="Roadmap" href="/swarm-fs/reference/roadmap/" description="See the four connection methods and milestones." />
 </CardGrid>
 
 ## Choose your storage setup
@@ -41,7 +41,7 @@ A demo or test does not use Neon or R2. If you add secrets to `.env`, an existin
 
 The gateway serves the filesystem that is underneath its configured project `Root`. When you run `serve`, `login`, or `mount`, the gateway does not mount JuiceFS. It does not initialize a volume. It does not load storage secrets.
 
-For real persistence, an admin must mount the intended PostgreSQL/R2-backed JuiceFS volume on the Linux worker. The admin must then point the gateway's project paths at subdirectories of that mount. The system does not import demo files automatically. See [where your data lives](/swarm-file-system/admin/storage/#where-your-data-lives).
+For real persistence, an admin must mount the intended PostgreSQL/R2-backed JuiceFS volume on the Linux worker. The admin must then point the gateway's project paths at subdirectories of that mount. The system does not import demo files automatically. See [where your data lives](/swarm-fs/admin/storage/#where-your-data-lives).
 
 ## Repository layout
 

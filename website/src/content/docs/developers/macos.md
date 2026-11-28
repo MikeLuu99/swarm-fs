@@ -20,14 +20,14 @@ Enable **macFUSE** under **System Settings → General → Login Items & Extensi
 
 ## Authenticate and mount
 
-The admin supplies the gateway address, username, project, and host public key. See the [shared setup](/swarm-file-system/developers/mount/#shared-setup-cli-identity-and-login) for key and profile details. Run the commands as the normal user. Do not use `sudo`:
+The admin supplies the gateway address, username, project, and host public key. See the [shared setup](/swarm-fs/developers/mount/#shared-setup-cli-identity-and-login) for key and profile details. Run the commands as the normal user. Do not use `sudo`:
 
 ```sh
-bin/anton-fs login -server fs.company.com:2222 -user alice \
+bin/swarm-fs login -server fs.company.com:2222 -user alice \
   -identity "$HOME/.ssh/anton-fs" -host-key ./anton-fs-host-key.pub
-bin/anton-fs projects
+bin/swarm-fs projects
 mkdir -p "$HOME/acme"
-bin/anton-fs mount -backend fskit acme "$HOME/acme"
+bin/swarm-fs mount -backend fskit acme "$HOME/acme"
 ```
 
 Leave the command running. The volume is named **anton** in Finder. Its path remains `~/acme`. Open that directory from Finder, an editor, or another terminal.
@@ -40,7 +40,7 @@ Leave the directory. Close open files. Then run:
 
 ```sh
 cd ~
-/absolute/path/to/swarm-file-system/bin/anton-fs unmount "$HOME/acme"
+/absolute/path/to/swarm-fs/bin/swarm-fs unmount "$HOME/acme"
 ```
 
 ## Troubleshooting

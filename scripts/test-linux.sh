@@ -9,7 +9,14 @@ case "$arch" in
 esac
 
 tempdir=$(mktemp -d "${TMPDIR:-/tmp}/anton-fs-linux.XXXXXX")
-trap 'rm -rf "$tempdir"' EXIT
+cache_data=
+cache_blocks=
+cleanup() {
+    if [[ -n $cache_data ]]; then docker volume rm "$cache_data" >/dev/null; fi
+    if [[ -n $cache_blocks ]]; then docker volume rm "$cache_blocks" >/dev/null; fi
+    rm -rf "$tempdir"
+}
+trap cleanup EXIT
 
 CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go test -c -o "$tempdir/sandbox.test" ./pkg/sandbox
 CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go test -c -o "$tempdir/mount.test" .
@@ -34,3 +41,17 @@ trap "juicefs umount /mnt" EXIT
 /sandbox.test -test.v -test.run "^TestBubblewrap"
 ANTONFS_TEST_BINARY=/anton-fs /mount.test -test.v -test.run "^TestMountGatewayIntegration$"
 '
+
+# Fresh, uniquely named test volumes only. The second container has empty process
+# and FUSE caches; any hit must come from the persistent read-cache volume.
+cache_data=$(docker volume create --label swarm.test=cache-data)
+cache_blocks=$(docker volume create --label swarm.test=cache-blocks)
+for phase in cold warm; do
+    docker run --rm --privileged --network none \
+        --mount type=volume,source="$cache_data",target=/cache-test-data \
+        --mount type=volume,source="$cache_blocks",target=/cache-test-blocks \
+        --mount type=bind,source="$tempdir/mount.test",target=/mount.test,readonly \
+        --mount type=bind,source="$tempdir/juicefs",target=/usr/local/bin/juicefs,readonly \
+        -e ANTONFS_CACHE_TEST_PHASE="$phase" --entrypoint /mount.test anton-fs-test \
+        -test.v -test.timeout 2m -test.run '^TestJuiceFSReadCacheIntegration$'
+done

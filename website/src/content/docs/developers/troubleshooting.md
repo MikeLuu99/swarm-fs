@@ -29,7 +29,7 @@ Directory creation uses the worker's default mode. The client disables metadata 
 
 On Unix workers, a request that restates a file's exact owner and group succeeds as a no-op. This lets macOS FSKit finish creation. Actual ownership changes remain rejected.
 
-See the [full semantics reference](/swarm-file-system/reference/filesystem-semantics/) for details.
+See the [full semantics reference](/swarm-fs/reference/filesystem-semantics/) for details.
 
 ## Agent boundaries
 

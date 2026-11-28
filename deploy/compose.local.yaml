@@ -21,6 +21,9 @@ services:
         target: /sys/fs/cgroup
         bind:
           create_host_path: false
+      - type: volume
+        source: read-cache
+        target: /var/cache/anton-fs
     secrets:
       - storage_config
       - gateway_config
@@ -48,3 +51,7 @@ secrets:
     file: ../bin/local/gateway.secret
   ssh_host_key:
     file: ../bin/local/host_key.secret
+
+# Disposable read data, retained through container recreation and compose down.
+volumes:
+  read-cache:

@@ -26,18 +26,18 @@ import (
 	"runtime"
 	"time"
 
-	"anton-fs/internal/localhost"
-	"anton-fs/internal/mountclient"
+	"github.com/MikeLuu99/swarm-fs/internal/localhost"
+	"github.com/MikeLuu99/swarm-fs/internal/mountclient"
 )
 
 func hostCommand(ctx context.Context, args []string) error {
 	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
-		_, _ = fmt.Fprintln(os.Stdout, `Host swarm-file-system locally with Docker / OrbStack:
-  swarm-file-system host init --env .env --gateway gateway.json [--host-key KEY] [--source CHECKOUT | --image IMAGE]
-  swarm-file-system host up [--build=false]
-  swarm-file-system host status
-  swarm-file-system host logs [--follow]
-  swarm-file-system host down
+		_, _ = fmt.Fprintln(os.Stdout, `Host swarm-fs locally with Docker / OrbStack:
+  swarm-fs host init --env .env --gateway gateway.json [--host-key KEY] [--source CHECKOUT | --image IMAGE]
+  swarm-fs host up [--build=false] [--cache]
+  swarm-fs host status
+  swarm-fs host logs [--follow]
+  swarm-fs host down
 
 Every host command accepts --state-dir DIR. The default is the private
 anton-fs/local directory under your OS configuration directory.
@@ -45,12 +45,14 @@ Initialization copies trusted configuration and preserves users and role grants.
 An omitted --host-key generates a new gateway identity for a new deployment.
 Startup mounts the existing PostgreSQL/R2 volume; it never formats storage.
 Only localhost is exposed. One worker is supported per Docker host.
-Run 'swarm-file-system doctor' to check Docker or 'swarm-file-system doctor --mount' for client tools.`)
+New deployments retain a worker read cache on a dedicated Docker volume.
+Use host up --cache to opt an older deployment into persistence.
+Run 'swarm-fs doctor' to check Docker or 'swarm-fs doctor --mount' for client tools.`)
 		return nil
 	}
 	action := args[0]
 	if action != "init" && action != "up" && action != "down" && action != "status" && action != "logs" {
-		return fmt.Errorf("unknown host command %q; run swarm-file-system host help", action)
+		return fmt.Errorf("unknown host command %q; run swarm-fs host help", action)
 	}
 	defaultDir, err := localhost.DefaultDir()
 	if err != nil {
@@ -60,16 +62,17 @@ Run 'swarm-file-system doctor' to check Docker or 'swarm-file-system doctor --mo
 	dir := f.String("state-dir", defaultDir, "private local deployment directory")
 	var env, gatewayFile, hostKey, source, image *string
 	var port *int
-	build, follow := false, false
+	build, follow, cache := false, false, false
 	if action == "init" {
 		env = f.String("env", ".env", "existing trusted PostgreSQL/R2 shell configuration")
 		gatewayFile = f.String("gateway", "", "existing administrator-owned gateway JSON")
 		hostKey = f.String("host-key", "", "existing unencrypted gateway host private key; omit to generate a new key")
-		source = f.String("source", "", "anton-fs checkout to build; defaults to current directory")
+		source = f.String("source", "", "swarm-fs checkout to build; defaults to current directory")
 		image = f.String("image", "", "existing hosted worker image, instead of building source")
 		port = f.Int("port", 2223, "localhost gateway port")
 	}
 	if action == "up" {
+		f.BoolVar(&cache, "cache", false, "opt an existing deployment into persistent read caching")
 		f.BoolVar(&build, "build", true, "build the worker if this deployment has a source checkout")
 	}
 	if action == "logs" {
@@ -79,15 +82,20 @@ Run 'swarm-file-system doctor' to check Docker or 'swarm-file-system doctor --mo
 		return err
 	}
 	if f.NArg() != 0 {
-		return fmt.Errorf("unexpected arguments; run swarm-file-system host %s --help", action)
+		return fmt.Errorf("unexpected arguments; run swarm-fs host %s --help", action)
 	}
 	if action == "init" {
 		if err := localhost.Init(ctx, localhost.Options{Dir: *dir, Env: *env, Gateway: *gatewayFile, HostKey: *hostKey, Source: *source, Image: *image, Port: *port}); err != nil {
 			return err
 		}
 		_, _ = fmt.Fprintln(os.Stdout, "Prepared private local deployment:", *dir)
-		_, _ = fmt.Fprintln(os.Stdout, "No cloud connection or filesystem changes performed. Run swarm-file-system host up with the same --state-dir.")
+		_, _ = fmt.Fprintln(os.Stdout, "No cloud connection or filesystem changes performed. Run swarm-fs host up with the same --state-dir.")
 		return nil
+	}
+	if cache {
+		if err := localhost.EnableCache(*dir); err != nil {
+			return err
+		}
 	}
 	if err := localhost.Run(ctx, *dir, action, build, follow, os.Stdout, os.Stderr); err != nil {
 		return err
@@ -98,8 +106,15 @@ Run 'swarm-file-system doctor' to check Docker or 'swarm-file-system doctor --mo
 			return err
 		}
 		_, _ = fmt.Fprintln(os.Stdout, "Gateway is listening at", address)
-		_, _ = fmt.Fprintln(os.Stdout, "Sign in: swarm-file-system login --local --user NAME --identity KEY (use the same --state-dir).")
-		_, _ = fmt.Fprintln(os.Stdout, "Use swarm-file-system projects to verify authentication; the worker health check verifies its listener.")
+		host, err := localhost.Load(*dir)
+		if err != nil {
+			return err
+		}
+		if host.PersistentCache {
+			_, _ = fmt.Fprintln(os.Stdout, "Worker read cache uses a persistent Docker volume; budgets are in storage.secret.")
+		}
+		_, _ = fmt.Fprintln(os.Stdout, "Sign in: swarm-fs login --local --user NAME --identity KEY (use the same --state-dir).")
+		_, _ = fmt.Fprintln(os.Stdout, "Use swarm-fs projects to verify authentication; the worker health check verifies its listener.")
 	}
 	if action == "down" {
 		_, _ = fmt.Fprintln(os.Stdout, "Local worker stopped. Deployment keys and PostgreSQL/R2 data are retained.")
@@ -115,7 +130,7 @@ func doctorCommand(ctx context.Context, args []string) error {
 		return err
 	}
 	if f.NArg() != 0 || (!*mount && *backend != "") {
-		return fmt.Errorf("usage: swarm-file-system doctor [--mount [--backend fskit]]")
+		return fmt.Errorf("usage: swarm-fs doctor [--mount [--backend fskit]]")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()

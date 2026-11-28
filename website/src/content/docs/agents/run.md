@@ -8,15 +8,15 @@ A local mount carries the access of the signed-in user. Every local process that
 To run agent code within the server's execution boundary, use the separate trusted local launcher on a prepared Linux worker:
 
 ```sh
-bin/anton-fs -config config/policy.example.json -agent frontend-agent -- \
+bin/swarm-fs -config config/policy.example.json -agent frontend-agent -- \
   /usr/local/bin/python3 -c 'from pathlib import Path; Path("/output/result").write_text("done")'
 ```
 
-The operator selects the identity. `-agent` is not authentication. Do not expose it to untrusted users as a way to choose their permissions. See the [sandbox boundary](/swarm-file-system/agents/sandbox/) for the enforcement details.
+The operator selects the identity. `-agent` is not authentication. Do not expose it to untrusted users as a way to choose their permissions. See the [sandbox boundary](/swarm-fs/agents/sandbox/) for the enforcement details.
 
 ## Launch two agents
 
-First use the [storage setup](/swarm-file-system/admin/storage/) to prepare the shared worker mount. Mount JuiceFS once on the worker at `/srv/juicefs` with a binary that supports **`--no-internal`**. `--hide-internal` only changes directory listings and is not enough.
+First use the [storage setup](/swarm-fs/admin/storage/) to prepare the shared worker mount. Mount JuiceFS once on the worker at `/srv/juicefs` with a binary that supports **`--no-internal`**. `--hide-internal` only changes directory listings and is not enough.
 
 :::danger[Do not grant the mount root]
 JuiceFS exposes `.control` inside every directory. Its inode-based operations bypass scoped path views. The runner rejects sources that expose `.control` or `.jfs.control`. It also rejects a grant of the mount root where the internal `.config` stays available. Grant only subdirectories of the mounted volume.
@@ -51,7 +51,7 @@ Each invocation prints its run directory on stderr and keeps it for review. The 
 
 The local task launcher is an operator tool, not an authentication service. In a service, derive the agent identity from authenticated controller state. Do not let tasks select `-agent`, edit policy, invoke the host launcher, or submit their own `Spec`.
 
-File tools and MCP subprocesses should run through the same `Runner`. Direct file operations in the trusted service need separate authorization. The [mount gateway](/swarm-file-system/admin/gateway/) authenticates SSH users and runs its SFTP worker through `RunWithInput`. `RunWithInput` connects an explicit protocol stream to stdin. Ordinary command runs still receive no stdin.
+File tools and MCP subprocesses should run through the same `Runner`. Direct file operations in the trusted service need separate authorization. The [mount gateway](/swarm-fs/admin/gateway/) authenticates SSH users and runs its SFTP worker through `RunWithInput`. `RunWithInput` connects an explicit protocol stream to stdin. Ordinary command runs still receive no stdin.
 
 ## What is planned
 
