@@ -31,5 +31,19 @@ manage it with `astro dev status`, `astro dev logs`, and `astro dev stop`.
   `astro.config.mjs`. The `reference/` group is generated automatically from
   the files in `src/content/docs/reference/`.
 
+## Deployment
+
+The site is published at <https://mikeluu99.github.io/anton-fs/> from the
+repository's `gh-pages` branch. After changing content, run from the repository
+root:
+
+```sh
+bash scripts/deploy-docs.sh
+```
+
+The script builds the site and force-updates `gh-pages` with the generated
+`dist/` files. GitHub Pages uses the branch as its source because GitHub Actions
+is unavailable on this account while it is locked for billing.
+
 See the [Starlight documentation](https://starlight.astro.build/) for authoring
 and configuration details.
