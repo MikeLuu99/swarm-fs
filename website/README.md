@@ -42,8 +42,10 @@ bash scripts/deploy-docs.sh
 ```
 
 The script builds the site and force-updates `gh-pages` with the generated
-`dist/` files. GitHub Pages uses the branch as its source because GitHub Actions
-is unavailable on this account while it is locked for billing.
+`dist/` files, including a `.nojekyll` marker so Pages does not skip the
+underscore-prefixed `_astro/` assets. GitHub Pages uses the branch as its source
+because GitHub Actions is unavailable on this account while it is locked for
+billing.
 
 See the [Starlight documentation](https://starlight.astro.build/) for authoring
 and configuration details.

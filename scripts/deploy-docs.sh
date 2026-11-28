@@ -8,6 +8,8 @@ dist_dir="$site_dir/dist"
 echo "Building docs..."
 (cd "$site_dir" && npm ci && npm run build)
 
+touch "$dist_dir/.nojekyll"
+
 tmp_index="$(mktemp)"
 trap 'rm -f "$tmp_index"' EXIT
 
