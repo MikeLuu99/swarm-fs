@@ -1,0 +1,50 @@
+name: anton-fs-local
+
+services:
+  gateway:
+    image: anton-fs-local
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.worker
+      target: hosted
+    # Development worker inside the OrbStack Linux VM. Tasks are isolated again
+    # by Bubblewrap and receive neither these privileges nor these secret files.
+    privileged: true
+    cgroup: host
+    restart: unless-stopped
+    stop_grace_period: 30s
+    ports:
+      - "127.0.0.1:2223:2222"
+    volumes:
+      - type: bind
+        source: /sys/fs/cgroup
+        target: /sys/fs/cgroup
+        bind:
+          create_host_path: false
+    secrets:
+      - storage_config
+      - gateway_config
+      - ssh_host_key
+    entrypoint:
+      - bash
+      - -ec
+      - |
+        install -m 600 /run/secrets/storage_config /run/anton-fs/storage.env
+        install -m 600 /run/secrets/gateway_config /run/anton-fs/gateway.json
+        install -m 600 /run/secrets/ssh_host_key /run/anton-fs/host_key
+        exec bash /opt/anton-fs/entrypoint.sh serve
+    command: []
+    healthcheck:
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/2222"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 150s
+
+secrets:
+  storage_config:
+    file: ../bin/local/storage.secret
+  gateway_config:
+    file: ../bin/local/gateway.secret
+  ssh_host_key:
+    file: ../bin/local/host_key.secret
