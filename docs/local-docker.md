@@ -73,7 +73,10 @@ bin/anton-fs login \
   -identity ~/.ssh/id_ed25519 \
   -host-key bin/local/host_key.pub
 bin/anton-fs projects
+# Linux:
 bin/anton-fs mount YOUR_PROJECT ~/anton-workspace
+# macOS with FSKit (use this instead):
+bin/anton-fs mount -backend fskit YOUR_PROJECT ~/anton-workspace
 ```
 
 On macOS 15.4+ with macFUSE 5+ and SSHFS 3.7.7+, add `-backend fskit` before
@@ -85,8 +88,9 @@ The mounted root lists granted directories and is read-only. Work inside a
 writable grant such as `~/anton-workspace/frontend`, where your role permits it.
 
 Create an empty local mountpoint first and leave the mount command running.
-See [client setup and SFTP access](mount.md) for macOS dependencies and the
-alternative SFTP client, which works without macFUSE.
+See the [Linux client guide](mount.md#linux-client) or
+[macOS client guide](mount.md#macos-client) for dependencies, login, unmounting,
+and troubleshooting. The alternative SFTP client works without FUSE.
 
 Port 2223 is bound only to localhost. Other laptops cannot connect directly;
 sharing over a LAN/VPN requires an explicit networking configuration change.

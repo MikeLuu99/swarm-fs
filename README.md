@@ -27,6 +27,20 @@ Browser SSO, an admin web UI, SDK/MCP tools, and agent orchestration are planned
 | Run agent code inside a sandbox | [Agent execution](#agent-execution) |
 | Understand why Neon or R2 is empty | [Where is my data?](#where-is-my-data) |
 
+## Ways to connect
+
+The roadmap has four access methods for the same role-scoped filesystem:
+
+| Method | Purpose | Status |
+| --- | --- | --- |
+| **anton-fs CLI** | A local filesystem for your application. | Prototype implemented for Linux and macOS. |
+| **anton-fs SDK** | Read files directly from your application. | Planned. |
+| **Kubernetes CSI** | Persistent volumes for your cluster. | Planned. |
+| **S3 API** | Connect with your SDK or the AWS CLI. | Planned. |
+
+See the [TODO timeline](TODO.md) for milestones and remaining work. SDK, CSI, and
+S3 access will enforce the same project roles; they are not implemented yet.
+
 ## Choose your storage setup
 
 **A demo or test does not use Neon or R2. Adding secrets to `.env` does not
@@ -252,11 +266,14 @@ Your admin supplies a gateway address, username, project access, and the gateway
 host public key. You supply an approved SSH public key; your private key stays
 on your laptop.
 
-For a local folder mount, install OpenSSH and SSHFS with the platform's FUSE
-support. On macOS this means macFUSE plus a compatible SSHFS client. See the
-[client setup guide](docs/mount.md#developer-sign-in-and-mount) for installation
-and SSH-agent instructions. You do not install JuiceFS or configure Neon/R2 on
-the laptop when connecting through this gateway.
+Choose the platform guide for installation, login, mount, and unmount:
+
+- [Linux](docs/mount.md#linux-client): OpenSSH, SSHFS, and FUSE 3.
+- [macOS](docs/mount.md#macos-client): macFUSE 5+, SSHFS 3.7.7+, and the FSKit
+  backend on macOS 15.4+. Includes extension approval and PATH setup.
+
+You do not install JuiceFS or configure Neon/R2 on the laptop when connecting
+through this gateway.
 
 Using the built binary from this checkout:
 
@@ -264,7 +281,10 @@ Using the built binary from this checkout:
 bin/anton-fs login -server fs.company.com:2222 -user alice \
   -identity "$HOME/.ssh/anton-fs" -host-key ./anton-fs-host-key.pub
 bin/anton-fs projects
+# Linux:
 bin/anton-fs mount acme "$HOME/acme"
+# macOS with FSKit (run this instead of the Linux mount command):
+bin/anton-fs mount -backend fskit acme "$HOME/acme"
 ```
 
 These are example connection values; replace them with your admin's settings.
@@ -344,6 +364,7 @@ for a future gVisor backend.
 
 Planned work: admin UI and SSO, delegated agent identities, remote agent tools,
 per-file audit history, packaged mount clients, and collaboration workflows.
+The [TODO timeline](TODO.md) tracks the four connection methods and their order.
 Automated integration tests currently use local backends and do not verify your
 Neon/R2 connection.
 

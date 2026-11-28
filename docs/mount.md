@@ -77,98 +77,186 @@ still only checks storage settings.
 
 ## Developer: sign in and mount
 
-Install SSHFS and FUSE once:
+The same Go client supports Linux and macOS. It connects to the gateway over
+SSH/SFTP and launches the platform's SSHFS client. Developers do not need
+JuiceFS, PostgreSQL credentials, R2 credentials, Bubblewrap, or cgroup setup on
+their laptop. The trusted Linux worker handles those requirements.
 
-- **Linux:** install the distribution's `sshfs`, FUSE 3, and OpenSSH client packages.
-- **macOS:** install [macFUSE](https://github.com/macfuse/macfuse/wiki/Getting-Started)
-  and a compatible [SSHFS package](https://github.com/macfuse/macfuse/wiki/File-Systems-%E2%80%90-SSHFS).
-  The chosen backend determines whether macOS requires kernel-extension approval.
+| | Linux client | macOS client |
+| --- | --- | --- |
+| Filesystem driver | Linux FUSE 3 | macFUSE 5+ |
+| SSHFS | Distribution package | SSHFS 3.7.7+ for FSKit |
+| Mount backend | Platform default | Explicit `-backend fskit` on macOS 15.4+ |
+| Volume label | Normal mounted directory | `anton` in Finder |
+| Unmount implementation | `fusermount3 -u` | `/sbin/umount` |
 
-On macOS 15.4 or newer with macFUSE 5+ and **SSHFS 3.7.7 or newer**, you can
-select its user-space FSKit backend explicitly. Earlier SSHFS releases can make
-directories appear empty after repeated listings. Install the updated client:
+Review the shared setup, then follow the [Linux](#linux-client) or
+[macOS](#macos-client) section for installation, login, mount, and unmount.
+For local hosting, first start the
+[Docker / OrbStack worker](local-docker.md). Its endpoint is `127.0.0.1:2223`
+and the project in our prepared local environment is `remote`. The examples
+below use `fs.company.com:2222` and `acme`; substitute your actual values.
+
+### Shared setup: CLI, identity, and login
+
+Run from the repository root. Building requires Go 1.26+:
 
 ```sh
-brew tap gromgit/fuse
-brew install gromgit/fuse/sshfs-mac
-export PATH="$(brew --prefix)/bin:$PATH"
+make build
 ```
 
-Check `command -v sshfs`: an older `/usr/local/bin/sshfs` can shadow the updated
-Homebrew binary. The FSKit client rejects older or unrecognized SSHFS versions.
-See the [SSHFS 3.7.7 fixes](https://github.com/libfuse/sshfs/blob/sshfs-3.7.7/ChangeLog.rst).
-
-Then mount:
-
-```sh
-anton-fs mount -backend fskit acme "$HOME/acme"
-```
-
-Enable **macFUSE** under **System Settings → General → Login Items & Extensions
-→ File System Extensions** when prompted. This approval is separate from the
-kernel extension in Privacy & Security. FSKit does not require enabling kernel
-extensions in Recovery Mode. See [macFUSE backends](https://github.com/macfuse/macfuse/wiki/FUSE-Backends)
-and [setup](https://github.com/macfuse/macfuse/wiki/Getting-Started).
-
-The default command still uses SSHFS's platform default backend. `-backend fskit`
-is accepted only on macOS; failures never trigger a switch to another backend.
-FSKit has performance and feature limitations, so test your application's
-operations before relying on it. A `File system extension not enabled`
-error means the user-space extension needs approval; it does not require lowering
-startup security for FSKit.
-
-Use an existing SSH key approved by your admin, or create a dedicated one:
+An admin supplies your gateway address, username, project membership, and
+**gateway host public key**. Give the admin your login key's **public** `.pub`
+file. Your private key stays on your machine. After installing your platform's
+dependencies below, create a dedicated key if needed:
 
 ```sh
 ssh-keygen -t ed25519 -f "$HOME/.ssh/anton-fs"
 ```
 
-Send **only the public `.pub` file** to the admin. If the private key is encrypted,
-load it into your SSH agent with `ssh-add "$HOME/.ssh/anton-fs"`. Connections use
-batch mode and do not prompt for a passphrase or password.
+If that key has a passphrase, load it first with
+`ssh-add "$HOME/.ssh/anton-fs"`. Connections use batch mode and do not prompt
+for passwords or passphrases.
 
-With the gateway host public key supplied by your admin:
+`login` verifies the pinned host key before saving a mode-0600 profile with the
+endpoint, username, host public key, and private-key **path**. The default file
+is `anton-fs/client.json` under the OS user-configuration directory. For another
+identity, use `-profile /absolute/path/client.json` on `login`, `projects`, and
+`mount`, before positional arguments. Never obtain the host key by blindly
+trusting the first network connection.
+
+### Linux client
+
+On Debian/Ubuntu, install the client dependencies:
 
 ```sh
-anton-fs login -server fs.company.com:2222 -user alice \
-  -identity "$HOME/.ssh/anton-fs" -host-key ./anton-fs-host-key.pub
-anton-fs projects
-anton-fs mount acme "$HOME/acme"
+sudo apt-get update
+sudo apt-get install -y openssh-client sshfs fuse3
+command -v sshfs
+command -v fusermount3
 ```
 
-These commands are implemented. `login` verifies the server key, authenticates,
-and saves a mode-0600 profile containing the endpoint, username, public host key,
-and private-key **path**. It never copies your private key. The default profile
-is `anton-fs/client.json` under the OS user-configuration directory. Use
-`-profile /absolute/path/client.json` before positional arguments to select a
-separate profile for another identity or gateway.
+For other distributions, install the equivalent packages. `/dev/fuse` must be
+available. These instructions assume a Linux host; mounting inside another
+container also requires that container to have FUSE device/mount permissions.
 
-`mount` stays in the foreground. Leave that terminal open, then use the directory
-from your editor, agent, or another terminal:
+Authenticate, list projects, and mount as your normal user:
+
+```sh
+bin/anton-fs login -server fs.company.com:2222 -user alice \
+  -identity "$HOME/.ssh/anton-fs" -host-key ./anton-fs-host-key.pub
+bin/anton-fs projects
+mkdir -p "$HOME/acme"
+bin/anton-fs mount acme "$HOME/acme"
+```
+
+Leave the command running. From another terminal, use a granted directory:
 
 ```sh
 ls "$HOME/acme"
-cat "$HOME/acme/frontend/package.json"
+ls "$HOME/acme/frontend"
 ```
 
-The SFTP export strips `/project`: `/project/frontend` in a role becomes
-`frontend/` under the local mount. Only project grants are exported; runtime
-files, `/memory`, `/inputs`, `/work`, and `/output` are not exported. Ungranted
-directories are absent. The mountpoint must be an empty directory.
-
-The mounted project root is a read-only virtual listing of grants. Create files
-and directories **inside a writable grant**, such as `frontend/`, rather than
-directly at the mount root. For example, use `mkdir "$HOME/acme/frontend/test"`.
-
-Unmount from another terminal:
+To unmount, first leave the mounted directory and close open files, then run:
 
 ```sh
-anton-fs unmount "$HOME/acme"
+cd ~
+/absolute/path/to/anton-fs/bin/anton-fs unmount "$HOME/acme"
 ```
 
-Ctrl-C in the foreground mount command also attempts a clean unmount. A failed
-unmount is reported; fix applications holding the mount open and retry the
-unmount command. Never remove a mountpoint to unmount it.
+Linux uses the platform default backend; do not pass `-backend fskit`.
+
+### macOS client
+
+The user-space route requires **macOS 15.4+, macFUSE 5+, and SSHFS 3.7.7+**.
+Install macFUSE and the updated SSHFS client:
+
+```sh
+brew install --cask macfuse
+brew tap gromgit/fuse
+brew install gromgit/fuse/sshfs-mac
+export PATH="$(brew --prefix)/bin:$PATH"
+command -v sshfs
+sshfs --version
+```
+
+Verify that the output includes `SSHFS version 3.7.7` or newer. An older
+`/usr/local/bin/sshfs` can shadow Homebrew's updated binary. The FSKit client
+rejects older or unrecognized versions: earlier SSHFS releases can make
+previously listed directories appear empty. See the
+[SSHFS 3.7.7 fixes](https://github.com/libfuse/sshfs/blob/sshfs-3.7.7/ChangeLog.rst).
+
+Enable **macFUSE** under **System Settings → General → Login Items & Extensions
+→ File System Extensions**. This is the FSKit file-system extension, separate
+from the kernel extension approval in Privacy & Security. FSKit does not need
+Recovery Mode or a lower startup security setting. See
+[macFUSE backends](https://github.com/macfuse/macfuse/wiki/FUSE-Backends).
+
+Authenticate, list projects, and mount as your normal user, without `sudo`:
+
+```sh
+bin/anton-fs login -server fs.company.com:2222 -user alice \
+  -identity "$HOME/.ssh/anton-fs" -host-key ./anton-fs-host-key.pub
+bin/anton-fs projects
+mkdir -p "$HOME/acme"
+bin/anton-fs mount -backend fskit acme "$HOME/acme"
+```
+
+Leave the command running. The volume is named **anton** in Finder; its path
+remains `~/acme`. Open that directory from Finder, an editor, or another terminal.
+To unmount, leave the directory and close open files, then run:
+
+```sh
+cd ~
+/absolute/path/to/anton-fs/bin/anton-fs unmount "$HOME/acme"
+```
+
+Omitting `-backend fskit` uses SSHFS's platform default, which can trigger
+macFUSE kernel-extension approval. Users choosing the kernel backend should
+follow [macFUSE's kernel setup](https://github.com/macfuse/macfuse/wiki/Getting-Started).
+The client never switches backends after a failure. FSKit has performance and
+feature limitations; validate your application's operations before relying on it.
+
+### Expected access and troubleshooting
+
+The mountpoint must be an empty real directory. The export strips `/project`:
+`/project/frontend` becomes `frontend/` under the mount. Only project grants are
+exported; runtime files, `/memory`, `/inputs`, `/work`, and `/output` are absent.
+
+**The mounted root is read-only.** Create files and directories inside a writable
+grant, such as `frontend/`. With the example frontend role:
+
+```sh
+cd "$HOME/acme/frontend"
+mkdir my-test
+```
+
+A denied directory is hidden. The backend role can read frontend but cannot
+write there. Mounting does not expand the permissions assigned by your admin.
+
+| Symptom | What to check |
+| --- | --- |
+| `sshfs` not found | Install the platform package and check `PATH`. |
+| Kernel-extension approval prompt on macOS | For FSKit, pass `-backend fskit` explicitly. |
+| `File system extension not enabled` | Enable macFUSE in General → Login Items & Extensions → File System Extensions. |
+| FSKit requires SSHFS 3.7.7+ | Check which `sshfs` your `PATH` selects. |
+| Previously listed folders appear empty | Upgrade SSHFS to 3.7.7+ and remount. |
+| Permission denied creating at mount root | Work inside a granted writable directory. |
+| `Resource busy` during unmount | Run `cd ~` in terminals using the mount and close files/editor windows. Retry a normal unmount. |
+| Connection refused on localhost:2223 | Start OrbStack and run `make local-status` / `make local-up`. |
+
+Ctrl-C in the foreground command also attempts a clean unmount. Failed unmounts
+are reported. Never delete the mountpoint to unmount it. Connections expire at
+the configured session lifetime; after expiry, unmount and mount again.
+
+If you only need file transfers, SFTP requires no FUSE driver on either platform:
+
+```sh
+sftp -P 2222 -i "$HOME/.ssh/anton-fs" alice+acme@fs.company.com
+```
+
+Use a trusted, pinned host key for this connection too. The anton-fs CLI already
+handles host-key pinning; direct SFTP uses OpenSSH's known-hosts configuration.
 
 ## Revocation and connection lifecycle
 
@@ -215,6 +303,14 @@ isolated execution, or separately isolate local processes and give each agent
 its own approved identity and mount.
 
 ## Verification
+
+| Client configuration verified | Coverage |
+| --- | --- |
+| Linux in the Debian test container | Automated JuiceFS/SSHFS mounts, Git operations, two-role boundaries, revocation, cancellation, and unmount. |
+| macOS 15.7.2, macFUSE 5.5.0, SSHFS 3.7.7, FSKit | Native repeated directory listings, mkdir, file write/readback, and cross-role read/write restrictions against the configured PostgreSQL/R2 volume. |
+
+Other OS/client versions are not covered by those native checks. For automated
+checks, run:
 
 ```sh
 make test
