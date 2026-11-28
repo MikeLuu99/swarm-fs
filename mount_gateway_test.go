@@ -335,6 +335,9 @@ func TestMountClientBackendSelection(t *testing.T) {
 		if strings.Contains(args, "backend=fskit\n") != (backend == "fskit") || !strings.Contains(args, "alice+acme@anton-fs:/\n") {
 			t.Fatalf("wrong SSHFS arguments for backend %q: %s", backend, args)
 		}
+		if strings.Contains(args, "volname=anton\n") != (runtime.GOOS == "darwin") {
+			t.Fatalf("incorrect volume label for %s: %s", runtime.GOOS, args)
+		}
 	}
 	if runtime.GOOS == "darwin" {
 		for _, version := range []string{"SSHFS version 3.7.5", "SSHFS version 3.7.6", "unrecognized version"} {

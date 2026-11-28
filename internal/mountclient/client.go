@@ -195,6 +195,9 @@ func mountArgs(p Profile, project, config, mountpoint, backend string) []string 
 		"-o", "idmap=user",
 		"-o", "cache=no", "-o", "attr_timeout=0", "-o", "entry_timeout=0", "-o", "negative_timeout=0",
 		"-o", "sshfs_sync"}
+	if runtime.GOOS == "darwin" {
+		args = append(args, "-o", "volname=anton")
+	}
 	if backend != "" {
 		args = append(args, "-o", "backend="+backend)
 	}
