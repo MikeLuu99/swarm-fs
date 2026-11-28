@@ -9,7 +9,7 @@ The configured storage stack is Cloudflare R2 (S3 API) and PostgreSQL metadata.
 - `main.go`: trusted local launcher.
 - `mount_commands.go`, `internal/`: authenticated SSH/SFTP gateway, isolated
   filesystem worker, and local mount client.
-- `pkg/sandbox/`: role grants, runtime-independent specifications, Bubblewrap,
+- `pkg/sandbox/`: role grants, runtime-independent specifications, gVisor/Bubblewrap,
   cgroup v2 enforcement, and shared policy / Linux boundary tests.
 - `config/`: example policy and worker storage settings; never commit credentials.
 - `scripts/storage.sh`: explicit check, fresh-volume initialization, and mount.
@@ -26,10 +26,11 @@ make fmt             # go fmt ./...
 make worker-build    # Linux image with the pinned upstream JuiceFS binary
 make worker-check    # validate root .env inside the Linux worker
 make test-linux      # disposable privileged Linux/FUSE boundary tests
+make test-neon-r2    # manual dev-volume test; needs private storage config
 ```
 
 The Go module requires Go 1.26 and uses `golang.org/x/crypto/ssh` and
-`github.com/pkg/sftp`. Bubblewrap, cgroup v2, and FUSE tests require Linux.
+`github.com/pkg/sftp`. gVisor, Bubblewrap, cgroup v2, and FUSE tests require Linux.
 The default tests run on macOS and Linux; opt-in Linux integration tests are
 documented in `docs/sandbox.md` and `docs/mount.md`.
 

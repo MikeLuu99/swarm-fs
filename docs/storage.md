@@ -5,7 +5,7 @@ The agent sandbox runs over an existing JuiceFS mount. Configure JuiceFS with
 already exist. The sandbox policy and runner do not depend on the backend choice.
 
 The trusted worker holds the database password, R2 credentials, and object cache.
-Bubblewrap gives agents directory mounts. Agents use ordinary filesystem
+gVisor gives agents directory mounts. Agents use ordinary filesystem
 operations. The host JuiceFS client sends network requests to PostgreSQL and R2
 even though task networking is off. The bucket contains JuiceFS objects, not a
 directly browsable copy of the project tree.
@@ -79,7 +79,7 @@ make worker-check
 
 `worker-check` mounts the root `.env` read-only and runs the check inside the
 container, where `/usr/local/bin/juicefs` is available. This also works from
-macOS with a Linux Docker VM. The worker image includes anton-fs, Bubblewrap,
+macOS with a Linux Docker VM. The worker image includes anton-fs, gVisor,
 and FUSE tools. Its default check requests no special privileges and makes no
 remote writes. FUSE mounting and sandbox execution still require a Linux
 worker with the namespace permissions and cgroup delegation from the sandbox
@@ -128,7 +128,7 @@ Our intended application boundary is:
 | Component | Responsibility |
 | --- | --- |
 | Agent controller | Authentication, roles, directory grants, task scheduling |
-| Sandbox runner | Bubblewrap or gVisor, namespaces, limits, process lifecycle |
+| Sandbox runner | gVisor or Bubblewrap, namespaces, limits, process lifecycle |
 | JuiceFS executable | FUSE filesystem, metadata transactions, object operations |
 | PostgreSQL | JuiceFS metadata persistence |
 | Cloudflare R2 | JuiceFS object persistence |

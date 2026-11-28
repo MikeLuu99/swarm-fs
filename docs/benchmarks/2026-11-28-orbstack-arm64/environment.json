@@ -1,0 +1,40 @@
+{
+  "date": "2026-11-28",
+  "host_cpu": "Apple M4",
+  "host_os": "macOS 15.7.2 (Darwin 24.6.0)",
+  "linux_kernel": "7.2.12-orbstack-00394-gbecdd6130068",
+  "architecture": "arm64",
+  "visible_vm_cpus": 10,
+  "docker_engine": "29.8.2",
+  "build_go": "go1.26.1",
+  "runsc": "release-20261123.1",
+  "platform": "systrap",
+  "bubblewrap": "0.8.0-2+deb12u1",
+  "juicefs": "v0.0.0-20261127073110-e942619d8d66",
+  "storage": "fresh JuiceFS volume; SQLite metadata; local file object storage; warmed caches",
+  "network": "disabled in the test container and task sandboxes; SSH uses container loopback",
+  "per_sandbox_limits": {
+    "memory_bytes": 536870912,
+    "host_pids": 256,
+    "cpu_quota_us": 100000,
+    "cpu_period_us": 100000
+  },
+  "measurement_order": [
+    "bubblewrap",
+    "gvisor"
+  ],
+  "warmups_per_operation": 3,
+  "samples_per_operation": 30,
+  "background_sessions": "two persistent authorized SFTP sessions per backend",
+  "p95": "nearest rank, ceil(0.95*n); median averages the two middle observations",
+  "cancellation_single_observation_ms": {
+    "bubblewrap": 0.268,
+    "gvisor": 11.977
+  },
+  "caveats": [
+    "single shared developer VM, not a dedicated performance host",
+    "no reboot or cold image timing",
+    "no Neon/R2, WAN, large-file throughput or production contention measurement",
+    "write-close timings do not independently measure remote object durability"
+  ]
+}

@@ -25,6 +25,10 @@ docker run --rm --entrypoint cat anton-fs-worker /usr/local/bin/juicefs > "$temp
 chmod 755 "$tempdir/juicefs"
 docker build -f deploy/Dockerfile.test -t anton-fs-test .
 
+benchmark_dir=${SWARM_BENCHMARK_DIR:-$tempdir/latency}
+mkdir -p "$benchmark_dir"
+benchmark_dir=$(cd "$benchmark_dir" && pwd)
+
 # Privileges are for the disposable test container's FUSE/user namespaces and
 # task cgroups. Run on a dedicated Linux worker or a disposable Docker VM.
 docker run --rm --privileged --network none --cgroupns=host \
@@ -33,13 +37,15 @@ docker run --rm --privileged --network none --cgroupns=host \
     --mount type=bind,source="$tempdir/mount.test",target=/mount.test,readonly \
     --mount type=bind,source="$tempdir/anton-fs",target=/anton-fs,readonly \
     --mount type=bind,source="$tempdir/juicefs",target=/usr/local/bin/juicefs,readonly \
+    --mount type=bind,source="$benchmark_dir",target=/latency \
+    -e SWARM_BENCHMARK_DIR=/latency \
     -e SANDBOX_INTEGRATION=1 -e SANDBOX_CGROUP_PARENT=/sys/fs/cgroup \
     -e SANDBOX_DATA_PARENT=/mnt --entrypoint bash anton-fs-test -ec '
 juicefs format --storage file --bucket /tmp/anton-fs-objects sqlite3:///tmp/anton-fs-meta.db anton-fs-test
 juicefs mount -d --no-internal --cache-dir /tmp/anton-fs-cache --log /tmp/anton-fs-mount.log sqlite3:///tmp/anton-fs-meta.db /mnt
 trap "juicefs umount /mnt" EXIT
-/sandbox.test -test.v -test.run "^TestBubblewrap"
-ANTONFS_TEST_BINARY=/anton-fs /mount.test -test.v -test.run "^TestMountGatewayIntegration$"
+/sandbox.test -test.v -test.timeout 3m -test.run "^Test(Bubblewrap|GVisor|Sandbox|Runner)"
+ANTONFS_TEST_BINARY=/anton-fs /mount.test -test.v -test.timeout 5m -test.run "^TestMountGatewayIntegration$"
 '
 
 # Fresh, uniquely named test volumes only. The second container has empty process

@@ -4,7 +4,7 @@
     "RunsRoot": "/srv/juicefs/agent-runs",
     "RuntimeRoot": "/srv/agent-runtime",
     "Identity": { "UID": 1000, "GID": 1000 },
-    "Limits": { "MemoryBytes": 536870912, "PIDs": 64, "CPUQuota": 100000 },
+    "Limits": { "MemoryBytes": 536870912, "PIDs": 256, "CPUQuota": 100000 },
     "Agents": {
       "frontend-agent": ["frontend-developer"],
       "backend-agent": ["backend-developer"]
@@ -24,7 +24,8 @@
     }
   },
   "Runner": {
-    "Executable": "/usr/bin/bwrap",
+    "Type": "gvisor",
+    "Executable": "/usr/local/bin/runsc",
     "CgroupParent": "/sys/fs/cgroup/juicefs-agents"
   }
 }

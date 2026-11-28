@@ -14,7 +14,7 @@ All configuration is administrator-owned. Tasks and clients cannot supply roles,
   "WorkerExecutable": "/usr/local/bin/anton-fs",
   "MaxSessionSeconds": 3600,
   "MaxConnections": 64,
-  "Runner": { "Executable": "/usr/bin/bwrap", "CgroupParent": "/sys/fs/cgroup/juicefs-agents" },
+  "Runner": { "Type": "gvisor", "Executable": "/usr/local/bin/runsc", "CgroupParent": "/sys/fs/cgroup/juicefs-agents" },
   "Users": { "alice": { "PublicKeys": ["..."], "Projects": { "acme": ["frontend-developer"] } } },
   "Projects": { "acme": { "Root": "...", "Roles": { "frontend-developer": [] } } }
 }
@@ -29,7 +29,7 @@ All configuration is administrator-owned. Tasks and clients cannot supply roles,
 | `WorkerExecutable` | Executable **inside the sandbox runtime** that supplies the SFTP worker, normally `/usr/local/bin/anton-fs`. |
 | `MaxSessionSeconds` | Maximum connection lifetime, from 1 to 86400 seconds. |
 | `MaxConnections` | Maximum concurrent SSH connections, including handshakes. Must be bounded. |
-| `Runner` | Trusted Bubblewrap executable and delegated cgroup parent. |
+| `Runner` | Runner type, trusted executable, and delegated cgroup parent. |
 | `Users` | Approved public keys and project-to-role memberships. |
 | `Projects` | Worker paths, runtime, resource limits, and role grants for each project. |
 
@@ -68,15 +68,15 @@ The gateway rejects conflicting or overlapping grants. `/memory` and `/inputs` a
     "RunsRoot": "/srv/juicefs/agent-runs",
     "RuntimeRoot": "/srv/agent-runtime",
     "Identity": { "UID": 1000, "GID": 1000 },
-    "Limits": { "MemoryBytes": 536870912, "PIDs": 64, "CPUQuota": 100000 },
+    "Limits": { "MemoryBytes": 536870912, "PIDs": 256, "CPUQuota": 100000 },
     "Agents": { "frontend-agent": ["frontend-developer"] },
     "Roles": { "frontend-developer": [] }
   },
-  "Runner": { "Executable": "/usr/bin/bwrap", "CgroupParent": "/sys/fs/cgroup/juicefs-agents" }
+  "Runner": { "Type": "gvisor", "Executable": "/usr/local/bin/runsc", "CgroupParent": "/sys/fs/cgroup/juicefs-agents" }
 }
 ```
 
-The `Policy` object uses the same `Root`, `RunsRoot`, `RuntimeRoot`, `Identity`, `Limits`, and `Roles` fields as a gateway project. It also contains `Agents`. `Agents` maps operator-selected agent names to roles. The top-level `Runner` object configures Bubblewrap and the delegated cgroup parent.
+The `Policy` object uses the same `Root`, `RunsRoot`, `RuntimeRoot`, `Identity`, `Limits`, and `Roles` fields as a gateway project. It also contains `Agents`. `Agents` maps operator-selected agent names to roles. The top-level `Runner` object configures the backend and delegated cgroup parent. Set `Type` to `gvisor` and `Executable` to `/usr/local/bin/runsc`. Omitting `Type` retains legacy Bubblewrap behavior; there is no runtime fallback. See [sandbox requirements and compatibility](/swarm-fs/agents/sandbox/).
 
 :::caution[Agent selection is not authentication]
 The `-agent` flag is an operator input. Do not expose it to untrusted users as a way to choose their permissions.

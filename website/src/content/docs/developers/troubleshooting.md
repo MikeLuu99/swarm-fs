@@ -33,7 +33,7 @@ See the [full semantics reference](/swarm-fs/reference/filesystem-semantics/) fo
 
 ## Agent boundaries
 
-A locally mounted project carries the selected user's permissions. Local agents that can access that directory share that access. Local commands are not inside the server's Bubblewrap sandbox or cgroup. Run agents on the Linux worker for isolated execution. Otherwise, isolate local processes separately. Give each agent its own approved identity and mount.
+A locally mounted project carries the selected user's permissions. Local agents that can access that directory share that access. Local commands are not inside the server's gVisor sandbox or cgroup. Run agents on the Linux worker for isolated execution. Otherwise, isolate local processes separately. Give each agent its own approved identity and mount.
 
 ## Common issues
 

@@ -27,6 +27,10 @@ swarm-fs exposes an SSHFS-mounted **SFTP filesystem view**, not complete POSIX p
 
 A read-only grant is a live view, not a snapshot. Updates from authorized writers remain visible.
 
+## Rename behavior
+
+gVisor shared mounts reject atomic no-replace rename (`renameat2(RENAME_NOREPLACE)`). SFTP v3 `Rename` therefore fails closed. Use the POSIX rename extension for ordinary replacement-style renames; SSHFS and Git use supported operations. No existence-check/rename fallback is used because another writer could create the destination in between. See the sandbox guide for backend compatibility.
+
 ## Unsupported features
 
 - Ownership changes. On Unix workers, the gateway accepts requests that reassert a file's exact existing owner/group as no-ops. This lets macOS FSKit finish creation. The gateway still rejects actual changes.

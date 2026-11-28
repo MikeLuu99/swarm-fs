@@ -5,7 +5,7 @@ description: What swarm-fs is, what is ready, and which page to read next.
 
 import { CardGrid, LinkCard, Aside } from '@astrojs/starlight/components';
 
-**swarm-fs is an RBAC filesystem for teams and AI agents that uses JuiceFS.** It gives each user or agent a controlled view of a shared filesystem. An admin assigns roles. Each role grants read-only or read/write access to directories. Linux workers enforce these grants with Bubblewrap. The workers limit execution with cgroups v2. JuiceFS provides the distributed filesystem underneath.
+**swarm-fs is an RBAC filesystem for teams and AI agents that uses JuiceFS.** It gives each user or agent a controlled view of a shared filesystem. An admin assigns roles. Each role grants read-only or read/write access to directories. Linux workers enforce these grants with gVisor. The workers limit execution with cgroups v2. JuiceFS provides the distributed filesystem underneath.
 
 The onboarding flow has four steps. An admin assigns a role. A developer signs in. The developer mounts a project or connects an agent. The developer works within the granted directories.
 
@@ -53,7 +53,7 @@ internal/mountclient/        Pinned host identity, profiles, SSHFS lifecycle
 internal/localhost/          Local worker configuration and lifecycle
 internal/admin/              Authenticated local policy-management API
 dashboard/                   Astro admin UI served locally by the Go CLI
-pkg/sandbox/                 Role grants, Bubblewrap runner, cgroups, boundary tests
+pkg/sandbox/                 Role grants, gVisor/Bubblewrap runners, cgroups, boundary tests
 config/                      Example gateway, task policy, and storage settings
 scripts/storage.sh           Explicit validation, initialization, and mount
 scripts/test-linux.sh        Disposable local-backend integration tests

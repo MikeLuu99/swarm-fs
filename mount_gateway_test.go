@@ -89,7 +89,7 @@ func newGatewayFixture(t *testing.T) *gatewayFixture {
 		}
 	}
 	f.config = gateway.Config{Listen: "127.0.0.1:0", HostKeyFile: hostFile, WorkerExecutable: "/usr/local/bin/anton-fs", MaxSessionSeconds: 300, MaxConnections: 16,
-		Runner: sandbox.BubblewrapRunner{Executable: "/usr/bin/bwrap", CgroupParent: "/sys/fs/cgroup"},
+		Runner: sandbox.RunnerConfig{Executable: "/usr/bin/bwrap", CgroupParent: "/sys/fs/cgroup"},
 		Users: map[string]gateway.User{
 			"alice": {PublicKeys: []string{string(ssh.MarshalAuthorizedKey(f.alice.PublicKey()))}, Projects: map[string][]string{"acme": {"frontend"}}},
 			"bob":   {PublicKeys: []string{string(ssh.MarshalAuthorizedKey(f.bob.PublicKey()))}, Projects: map[string][]string{"acme": {"backend"}}},
@@ -209,7 +209,7 @@ func TestGatewayAuthenticationAndDiscovery(t *testing.T) {
 }
 
 func TestGatewayRevocationAndExpiry(t *testing.T) {
-	for _, change := range []string{"key", "role", "membership", "invalid configuration", "expiry"} {
+	for _, change := range []string{"key", "role", "membership", "invalid configuration", "runner", "expiry"} {
 		t.Run(change, func(t *testing.T) {
 			f := newGatewayFixture(t)
 			if change == "expiry" {
@@ -236,6 +236,9 @@ func TestGatewayRevocationAndExpiry(t *testing.T) {
 				p := f.config.Projects["acme"]
 				p.Roles["frontend"][0].Writable = false
 				f.config.Projects["acme"] = p
+			case "runner":
+				f.config.Runner.Type = "gvisor"
+				f.config.Runner.Executable = "/usr/local/bin/runsc"
 			case "membership":
 				delete(u.Projects, "acme")
 			}
@@ -355,7 +358,7 @@ func TestMountClientBackendSelection(t *testing.T) {
 }
 
 func TestGatewayConfigurationRejectsInvalidAccess(t *testing.T) {
-	for _, change := range []string{"unknown role", "unknown project", "empty keys", "key options", "client-selected agents", "unbounded session", "unbounded connections"} {
+	for _, change := range []string{"unknown role", "unknown project", "empty keys", "key options", "client-selected agents", "unbounded session", "unbounded connections", "unknown runner", "relative runner"} {
 		t.Run(change, func(t *testing.T) {
 			f := newGatewayFixture(t)
 			u := f.config.Users["alice"]
@@ -372,6 +375,10 @@ func TestGatewayConfigurationRejectsInvalidAccess(t *testing.T) {
 				p := f.config.Projects["acme"]
 				p.Agents = map[string][]string{"alice": {"backend"}}
 				f.config.Projects["acme"] = p
+			case "unknown runner":
+				f.config.Runner.Type = "gvisro"
+			case "relative runner":
+				f.config.Runner.Executable = "runsc"
 			case "unbounded session":
 				f.config.MaxSessionSeconds = 0
 			case "unbounded connections":

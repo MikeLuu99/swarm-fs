@@ -2,7 +2,7 @@
 
 swarm-fs exposes a project through an authenticated SSH/SFTP gateway. The Linux
 worker mounts JuiceFS, resolves the user's roles, and starts an SFTP worker inside
-a Bubblewrap sandbox. SSHFS makes that view available as a local directory.
+a gVisor sandbox. SSHFS makes that view available as a local directory.
 PostgreSQL credentials and R2 keys stay on the worker.
 
 This prototype uses administrator-approved SSH public keys. Browser SSO, an admin
@@ -42,7 +42,7 @@ Edit the copied configuration:
 | `WorkerExecutable` | Executable **inside the sandbox runtime**, normally `/usr/local/bin/anton-fs` |
 | `MaxSessionSeconds` | Maximum connection lifetime, from 1 to 86400 seconds |
 | `MaxConnections` | Maximum concurrent SSH connections, including handshakes |
-| `Runner` | Trusted Bubblewrap executable and delegated cgroup parent |
+| `Runner` | Runner type, trusted executable, and delegated cgroup parent |
 | `Users` | Approved public keys and project-to-role memberships |
 | `Projects` | Worker paths, runtime, resource limits, and role grants for each project |
 
@@ -79,7 +79,7 @@ command still only checks storage settings.
 
 The same Go client supports Linux and macOS. It connects to the gateway over
 SSH/SFTP and launches the platform's SSHFS client. Developers do not need
-JuiceFS, PostgreSQL credentials, R2 credentials, Bubblewrap, or cgroup setup on
+JuiceFS, PostgreSQL credentials, R2 credentials, gVisor, or cgroup setup on
 their laptop. The trusted Linux worker handles those requirements.
 
 | | Linux client | macOS client |
@@ -299,7 +299,7 @@ ownership changes.
 
 A locally mounted project carries the selected user's permissions. Local agents
 that can access that directory share that access. Local commands are not inside
-the server's Bubblewrap sandbox or cgroup. Run agents on the Linux worker for
+the server's gVisor sandbox or cgroup. Run agents on the Linux worker for
 isolated execution, or isolate local processes separately and give each agent
 its own approved identity and mount.
 
@@ -324,3 +324,7 @@ file objects. It exercises concurrent users, writable and read-only grants,
 hidden directories, symlinks, actual SSHFS mounting, Git initialization, unmount,
 cancellation, active-handle revocation, and cgroup cleanup. It loads no cloud
 credentials. Run it only in a disposable Docker VM or dedicated Linux worker.
+
+## gVisor rename compatibility
+
+gVisor shared mounts reject atomic no-replace rename (`renameat2(RENAME_NOREPLACE)`). SFTP v3 `Rename` therefore fails closed. Use the POSIX rename extension for ordinary replacement-style renames; SSHFS and Git use supported operations. No existence-check/rename fallback is used because another writer could create the destination in between. See the sandbox guide for backend compatibility.

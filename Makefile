@@ -1,6 +1,8 @@
+REMOTE_STORAGE_CONFIG ?= $(CURDIR)/bin/local/storage.secret
+
 GOLANGCI_LINT ?= $(if $(wildcard bin/golangci-lint),bin/golangci-lint,golangci-lint)
 
-.PHONY: build test vet lint lint-fmt fmt worker-build worker-check test-linux test-deploy local-up local-down local-status local-logs dashboard-build dashboard-check dashboard
+.PHONY: build test vet lint lint-fmt fmt worker-build worker-check test-linux test-neon-r2 test-deploy local-up local-down local-status local-logs dashboard-build dashboard-check dashboard
 
 build:
 	go build -o bin/swarm-fs .
@@ -43,9 +45,14 @@ worker-check:
 test-linux: worker-build
 	bash scripts/test-linux.sh
 
+# Manual only: writes/deletes a unique test namespace on the configured dev DFS.
+test-neon-r2: worker-build
+	bash scripts/test-neon-r2.sh "$(REMOTE_STORAGE_CONFIG)"
+
 test-deploy:
 	python3 scripts/test-prepare-fly.py
 	bash -n deploy/fly/entrypoint.sh
+	bash -n scripts/test-neon-r2.sh
 
 # Storage settings are mounted as private files, never Compose interpolation.
 local-up:

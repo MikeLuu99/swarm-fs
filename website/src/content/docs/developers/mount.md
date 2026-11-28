@@ -3,7 +3,7 @@ title: Mount a project
 description: Sign in, discover projects, and mount a role-scoped project directory.
 ---
 
-The same Go client supports Linux and macOS. It connects to the gateway over SSH/SFTP. It launches the platform's SSHFS client. Developers do not need JuiceFS, PostgreSQL credentials, R2 credentials, Bubblewrap, or cgroup setup on the laptop. The trusted Linux worker handles those requirements.
+The same Go client supports Linux and macOS. It connects to the gateway over SSH/SFTP. It launches the platform's SSHFS client. Developers do not need JuiceFS, PostgreSQL credentials, R2 credentials, gVisor, or cgroup setup on the laptop. The trusted Linux worker handles those requirements.
 
 | | Linux client | macOS client |
 | --- | --- | --- |

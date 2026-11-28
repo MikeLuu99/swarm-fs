@@ -8,7 +8,7 @@ This procedure deploys the SSH/SFTP gateway and its Linux sandbox worker. Postgr
 :::caution[Compatibility status]
 Tests check the hosted image in a privileged Linux container. They read existing PostgreSQL/R2 files. They deny out-of-role operations. No test covers a real Fly Machine. At startup, the worker checks the Machine's capabilities before it connects to cloud storage or serves users.
 
-Fly's guest cgroup configuration must expose writable **cgroup v2** with `cpu`, `memory`, `pids`, and `cgroup.kill`. The configuration must also provide working `clone3`, user namespaces, Bubblewrap, and `/dev/fuse`. If preflight fails, resolve the guest configuration with Fly or use a compatible Linux worker. The application does not weaken isolation.
+Fly's guest cgroup configuration must expose writable **cgroup v2** with `cpu`, `memory`, `pids`, and `cgroup.kill`. The configuration must also provide working `clone3`, user namespaces, gVisor, and `/dev/fuse`. If preflight fails, resolve the guest configuration with Fly or use a compatible Linux worker. The application does not weaken isolation.
 :::
 
 ## 1. Prepare storage and identities
@@ -66,7 +66,7 @@ App secrets are runtime settings. Do not put them in Docker build arguments, the
 Logs must report:
 
 ```text
-Worker preflight passed: FUSE, Bubblewrap, cgroup v2, clone3, and cleanup.
+Worker preflight passed: FUSE, gVisor, cgroup v2, clone3, and cleanup.
 swarm-fs gateway listening on [::]:2222
 ```
 

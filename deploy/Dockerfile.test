@@ -1,4 +1,10 @@
+FROM debian:bookworm-slim AS gvisor
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl bzip2 && rm -rf /var/lib/apt/lists/*
+COPY scripts/install-gvisor.sh /tmp/install-gvisor.sh
+RUN bash /tmp/install-gvisor.sh /opt/gvisor
+
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends bubblewrap busybox-static ca-certificates openssh-client sshfs fuse3 git && rm -rf /var/lib/apt/lists/*
+COPY --from=gvisor /opt/gvisor/ /usr/local/bin/
 WORKDIR /src
-ENTRYPOINT ["/sandbox.test", "-test.v", "-test.run", "TestBubblewrap"]
+ENTRYPOINT ["/sandbox.test", "-test.v", "-test.run", "TestSandboxIntegration"]

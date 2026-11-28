@@ -58,7 +58,7 @@ func run() error {
 	defer func() { _ = f.Close() }()
 	var cfg struct {
 		Policy sandbox.Policy
-		Runner sandbox.BubblewrapRunner
+		Runner sandbox.RunnerConfig
 	}
 	decoder := json.NewDecoder(f)
 	decoder.DisallowUnknownFields()

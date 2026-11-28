@@ -13,7 +13,7 @@ or serves users.
 
 Fly's guest cgroup configuration must expose writable **cgroup v2**
 with `cpu`, `memory`, `pids`, and `cgroup.kill`. It must also provide working
-`clone3`, user namespaces, Bubblewrap, and `/dev/fuse`. A Docker image alone
+`clone3`, user namespaces, gVisor, and `/dev/fuse`. A Docker image alone
 cannot supply these kernel capabilities. If preflight fails, resolve the guest
 configuration with Fly or use a compatible Linux worker. The application does
 not weaken isolation.
@@ -104,7 +104,7 @@ the repository, or `fly.toml`.
 Logs must report:
 
 ```text
-Worker preflight passed: FUSE, Bubblewrap, cgroup v2, clone3, and cleanup.
+Worker preflight passed: FUSE, gVisor, cgroup v2, clone3, and cleanup.
 anton-fs gateway listening on [::]:2222
 ```
 

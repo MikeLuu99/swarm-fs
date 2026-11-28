@@ -13,7 +13,7 @@ private state and collaborate through project message boards.
 - **Directory RBAC:** read-only or read/write grants, SSH-key authentication,
   project memberships, and session revocation.
 - **Linux and macOS mounts:** access granted files through SSH/SFTP and SSHFS.
-- **Sandboxed workers:** Bubblewrap isolation, cgroup v2 resource limits,
+- **Sandboxed workers:** gVisor isolation, cgroup v2 resource limits,
   disabled task networking, and fail-closed execution on Linux.
 - **Stateful agents:** private `/state` directories that persist across sessions,
   plus project message boards backed by local SQLite.
