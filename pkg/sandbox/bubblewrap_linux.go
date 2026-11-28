@@ -31,6 +31,12 @@ import (
 )
 
 func (r BubblewrapRunner) Run(ctx context.Context, s Spec, stdout, stderr io.Writer) (err error) {
+	return r.RunWithInput(ctx, s, nil, stdout, stderr)
+}
+
+// RunWithInput connects an explicit protocol stream to task stdin. It does not
+// inherit the controller's stdin, terminal, environment, or extra descriptors.
+func (r BubblewrapRunner) RunWithInput(ctx context.Context, s Spec, stdin io.Reader, stdout, stderr io.Writer) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -51,11 +57,11 @@ func (r BubblewrapRunner) Run(ctx context.Context, s Spec, stdout, stderr io.Wri
 	}
 	defer func() { err = errors.Join(err, cg.close()) }()
 	cmd := exec.CommandContext(ctx, r.Executable, bubblewrapArgs(s)...)
-	// No inherited environment, stdin, ExtraFiles, host working directory or
+	// No inherited environment, ExtraFiles, host working directory or
 	// terminal. User namespaces map this process's host UID/GID to Spec.Identity.
 	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin"}
 	cmd.Dir = "/"
-	cmd.Stdout, cmd.Stderr = stdout, stderr
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
 	// clone3 places Bubblewrap in the configured cgroup before any task code
 	// can run or fork. Unsupported kernels/permissions cause Start to fail.
 	cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(cg.dir.Fd())}

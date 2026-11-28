@@ -12,8 +12,11 @@ RUN cd /go/pkg/mod/github.com/juicedata/juicefs@${JUICEFS_VERSION} && \
 RUN /out/juicefs mount --help | grep -F -- --no-internal
 
 WORKDIR /build/anton-fs
-COPY go.mod main.go ./
+COPY go.mod go.sum ./
+RUN go mod download
+COPY *.go ./
 COPY pkg ./pkg
+COPY internal ./internal
 RUN CGO_ENABLED=0 go build -buildvcs=false -trimpath -o /out/anton-fs .
 
 FROM debian:bookworm-slim

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// anton-fs is a trusted local prototype launcher, not a multi-user API.
+// anton-fs provides a trusted task launcher and authenticated filesystem mounts.
 package main
 
 import (
@@ -25,6 +25,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -39,6 +40,9 @@ func main() {
 }
 
 func run() error {
+	if len(os.Args) == 1 || !strings.HasPrefix(os.Args[1], "-") || os.Args[1] == "-h" || os.Args[1] == "--help" {
+		return runCommand(os.Args[1:])
+	}
 	config := flag.String("config", "", "trusted controller JSON configuration")
 	agent := flag.String("agent", "", "controller-selected agent identity")
 	timeout := flag.Duration("timeout", 5*time.Minute, "maximum task duration")

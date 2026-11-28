@@ -1,0 +1,69 @@
+{
+  "Listen": "127.0.0.1:2222",
+  "HostKeyFile": "/etc/anton-fs/ssh_host_ed25519_key",
+  "WorkerExecutable": "/usr/local/bin/anton-fs",
+  "MaxSessionSeconds": 3600,
+  "MaxConnections": 64,
+  "Runner": {
+    "Executable": "/usr/bin/bwrap",
+    "CgroupParent": "/sys/fs/cgroup/juicefs-agents"
+  },
+  "Users": {
+    "alice": {
+      "PublicKeys": [
+        "REPLACE_WITH_ALICE_SSH_PUBLIC_KEY"
+      ],
+      "Projects": {
+        "acme": [
+          "frontend-developer"
+        ]
+      }
+    },
+    "bob": {
+      "PublicKeys": [
+        "REPLACE_WITH_BOB_SSH_PUBLIC_KEY"
+      ],
+      "Projects": {
+        "acme": [
+          "backend-developer"
+        ]
+      }
+    }
+  },
+  "Projects": {
+    "acme": {
+      "Root": "/srv/juicefs/agent-data",
+      "RunsRoot": "/srv/juicefs/agent-runs",
+      "RuntimeRoot": "/srv/agent-runtime",
+      "Identity": {
+        "UID": 1000,
+        "GID": 1000
+      },
+      "Limits": {
+        "MemoryBytes": 536870912,
+        "PIDs": 64,
+        "CPUQuota": 100000
+      },
+      "Roles": {
+        "frontend-developer": [
+          {
+            "Path": "project/frontend",
+            "Target": "/project/frontend",
+            "Writable": true
+          }
+        ],
+        "backend-developer": [
+          {
+            "Path": "project/frontend",
+            "Target": "/project/frontend"
+          },
+          {
+            "Path": "project/backend",
+            "Target": "/project/backend",
+            "Writable": true
+          }
+        ]
+      }
+    }
+  }
+}

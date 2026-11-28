@@ -116,11 +116,14 @@ The controller owns retention of run directories, including failed runs.
 The launcher returns a nonzero status for setup, execution, cancellation, or
 cleanup errors. Task stdout and stderr are streamed to the caller.
 
-The launcher is an operator tool, not an authentication service. In a service,
+The local task launcher is an operator tool, not an authentication service. In a service,
 derive the agent identity from authenticated controller state. Tasks must not
 select `-agent`, edit policy, invoke the host launcher, or submit their own `Spec`.
 File tools and MCP subprocesses should execute through the same `Runner`; direct
 file operations in the trusted service need separate authorization.
+The [mount gateway](mount.md) authenticates SSH users and runs its SFTP worker
+through `RunWithInput`, which connects an explicit protocol stream to stdin.
+Ordinary command runs continue to receive no stdin.
 
 ## Enforced boundary and lifecycle
 
@@ -163,9 +166,11 @@ memory, and process counts, not persistent JuiceFS capacity.
 This is the first local prototype. Bubblewrap uses the host kernel directly.
 For arbitrary generated code on shared company workers, gVisor remains the
 intended next backend behind `sandbox.Runner` and the runtime-independent
-`sandbox.Spec`. Authentication, live grant revocation, a model/tool service,
-and a gVisor implementation are outside this milestone. Revoking a grant
-requires terminating affected runs and preparing new specifications.
+`sandbox.Spec`. Browser SSO, a model/tool service, and a gVisor implementation
+remain future work. The local task launcher does not watch for policy changes;
+revoking its grants requires terminating affected runs and preparing new
+specifications. The mount gateway watches its authorization configuration and
+cancels affected mount sessions automatically.
 
 ## Tests
 

@@ -1,0 +1,295 @@
+/*
+ * JuiceFS, Copyright 2026 Juicedata, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Package mountclient connects local SSHFS mounts to an authenticated gateway.
+package mountclient
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"anton-fs/internal/gateway"
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
+)
+
+var identifier = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
+
+type Profile struct {
+	Server       string
+	User         string
+	IdentityFile string
+	HostKey      string
+}
+
+func DefaultProfile() (string, error) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "anton-fs", "client.json"), nil
+}
+
+func (p Profile) validate() error {
+	host, port, err := net.SplitHostPort(p.Server)
+	if err != nil || host == "" || strings.HasPrefix(host, "-") || strings.ContainsAny(host, "\"\\$%\n\r\x00 \t") {
+		return fmt.Errorf("server must be a hostname or IP with an explicit port")
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil || n < 1 || n > 65535 {
+		return fmt.Errorf("invalid server port")
+	}
+	if !identifier.MatchString(p.User) {
+		return fmt.Errorf("invalid user name")
+	}
+	if !filepath.IsAbs(p.IdentityFile) || strings.ContainsAny(p.IdentityFile, "\"\\$%\n\r\x00") {
+		return fmt.Errorf("identity must be an absolute path without SSH configuration expansion characters")
+	}
+	if _, err := gateway.ParsePublicKey(p.HostKey); err != nil {
+		return fmt.Errorf("invalid pinned host key: %w", err)
+	}
+	return nil
+}
+
+// Login verifies the pinned host identity and authenticates before saving a
+// profile. Private keys remain in their original file or the user's SSH agent.
+func Login(ctx context.Context, profileFile string, p Profile, stderr io.Writer) ([]string, error) {
+	if err := p.validate(); err != nil {
+		return nil, err
+	}
+	projects, err := Projects(ctx, p, stderr)
+	if err != nil {
+		return nil, fmt.Errorf("login failed: %w", err)
+	}
+	dir := filepath.Dir(profileFile)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	f, err := os.CreateTemp(dir, ".anton-fs-profile-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(f.Name())
+	err = json.NewEncoder(f).Encode(p)
+	err = errors.Join(err, f.Close())
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Rename(f.Name(), profileFile); err != nil {
+		return nil, err
+	}
+	return projects, nil
+}
+
+func Load(file string) (Profile, error) {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return Profile{}, err
+	}
+	var p Profile
+	if err := json.Unmarshal(data, &p); err != nil {
+		return p, err
+	}
+	return p, p.validate()
+}
+
+func sshConfig(p Profile) (string, func(), error) {
+	if err := p.validate(); err != nil {
+		return "", nil, err
+	}
+	dir, err := os.MkdirTemp("", "anton-fs-ssh-")
+	if err != nil {
+		return "", nil, err
+	}
+	cleanup := func() { os.RemoveAll(dir) }
+	if strings.ContainsAny(dir, "\"\\$%\n\r\x00") {
+		cleanup()
+		return "", nil, fmt.Errorf("temporary directory contains SSH configuration expansion characters")
+	}
+	host, port, _ := net.SplitHostPort(p.Server)
+	key, _ := gateway.ParsePublicKey(p.HostKey)
+	hosts := filepath.Join(dir, "known_hosts")
+	if err := os.WriteFile(hosts, []byte(knownhosts.Line([]string{"anton-fs"}, key)+"\n"), 0600); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	config := fmt.Sprintf(`Host anton-fs
+    HostName "%s"
+    Port %s
+    User %s
+    IdentityFile "%s"
+    IdentitiesOnly yes
+    HostKeyAlias anton-fs
+    UserKnownHostsFile "%s"
+    GlobalKnownHostsFile /dev/null
+    StrictHostKeyChecking yes
+    BatchMode yes
+    PasswordAuthentication no
+    KbdInteractiveAuthentication no
+    ClearAllForwardings yes
+    ForwardAgent no
+    RequestTTY no
+    ConnectTimeout 10
+    ServerAliveInterval 15
+    ServerAliveCountMax 3
+`, host, port, p.User, p.IdentityFile, hosts)
+	file := filepath.Join(dir, "ssh_config")
+	if err := os.WriteFile(file, []byte(config), 0600); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	return file, cleanup, nil
+}
+
+func Projects(ctx context.Context, p Profile, stderr io.Writer) ([]string, error) {
+	file, cleanup, err := sshConfig(p)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	cmd := exec.CommandContext(ctx, "ssh", "-F", file, "anton-fs", "projects")
+	cmd.Stderr = stderr
+	output, err := cmd.Output()
+	if err != nil {
+		return nil, err
+	}
+	var projects []string
+	if err := json.Unmarshal(output, &projects); err != nil {
+		return nil, fmt.Errorf("invalid project response: %w", err)
+	}
+	for _, project := range projects {
+		if !identifier.MatchString(project) {
+			return nil, fmt.Errorf("invalid project in server response")
+		}
+	}
+	return projects, nil
+}
+
+func mountArgs(p Profile, project, config, mountpoint string) []string {
+	return []string{"-f", "-F", config,
+		"-o", "idmap=user",
+		"-o", "cache=no", "-o", "attr_timeout=0", "-o", "entry_timeout=0", "-o", "negative_timeout=0",
+		"-o", "sshfs_sync", p.User + "+" + project + "@anton-fs:/", mountpoint}
+}
+
+// Mount stays in the foreground until unmounted or interrupted. Cached/offline
+// writes and automatic reconnects are deliberately not enabled.
+func Mount(ctx context.Context, p Profile, project, mountpoint string, stdout, stderr io.Writer) error {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		return fmt.Errorf("mount currently supports Linux and macOS")
+	}
+	if !identifier.MatchString(project) {
+		return fmt.Errorf("invalid project name")
+	}
+	if _, err := exec.LookPath("sshfs"); err != nil {
+		return fmt.Errorf("install SSHFS and the platform's FUSE component first: %w", err)
+	}
+	projects, err := Projects(ctx, p, stderr)
+	if err != nil {
+		return err
+	}
+	allowed := false
+	for _, name := range projects {
+		if name == project {
+			allowed = true
+		}
+	}
+	if !allowed {
+		return fmt.Errorf("project is not available to this user")
+	}
+	mountpoint, err = filepath.Abs(mountpoint)
+	if err != nil || mountpoint == string(filepath.Separator) {
+		return fmt.Errorf("choose a directory other than the filesystem root")
+	}
+	if err := os.MkdirAll(mountpoint, 0700); err != nil {
+		return err
+	}
+	info, err := os.Lstat(mountpoint)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("mountpoint must be a real directory")
+	}
+	files, err := os.ReadDir(mountpoint)
+	if err != nil {
+		return err
+	}
+	if len(files) != 0 {
+		return fmt.Errorf("mountpoint must be empty")
+	}
+	config, cleanup, err := sshConfig(p)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	cmd := exec.CommandContext(ctx, "sshfs", mountArgs(p, project, config, mountpoint)...)
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	cmd.Cancel = func() error {
+		stop, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := Unmount(stop, mountpoint, stderr); err != nil {
+			return errors.Join(err, cmd.Process.Kill())
+		}
+		return nil
+	}
+	cmd.WaitDelay = 3 * time.Second
+	return cmd.Run()
+}
+
+func Unmount(ctx context.Context, mountpoint string, stderr io.Writer) error {
+	p, err := filepath.Abs(mountpoint)
+	if err != nil || p == string(filepath.Separator) {
+		return fmt.Errorf("invalid mountpoint")
+	}
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "linux":
+		cmd = exec.CommandContext(ctx, "fusermount3", "-u", p)
+	case "darwin":
+		cmd = exec.CommandContext(ctx, "/sbin/umount", p)
+	default:
+		return fmt.Errorf("unmount currently supports Linux and macOS")
+	}
+	cmd.Stderr = stderr
+	return cmd.Run()
+}
+
+// HostKeyText normalizes a public host key without ever accepting it from an
+// unauthenticated network connection. The administrator supplies this file.
+func HostKeyText(file string) (string, error) {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return "", err
+	}
+	key, err := gateway.ParsePublicKey(string(data))
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key))), nil
+}

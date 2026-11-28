@@ -1,4 +1,4 @@
 FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends bubblewrap busybox-static ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends bubblewrap busybox-static ca-certificates openssh-client sshfs fuse3 git && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 ENTRYPOINT ["/sandbox.test", "-test.v", "-test.run", "TestBubblewrap"]
