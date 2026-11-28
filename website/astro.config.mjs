@@ -1,0 +1,60 @@
+// @ts-check
+import { defineConfig } from 'astro/config';
+import starlight from '@astrojs/starlight';
+
+export default defineConfig({
+	site: 'https://mikeluu99.github.io',
+	base: '/anton-fs',
+	integrations: [
+		starlight({
+			title: 'anton-fs',
+			description: 'An RBAC filesystem for teams and AI agents, built on JuiceFS.',
+			editLink: {
+				baseUrl: 'https://github.com/MikeLuu99/anton-fs/edit/main/website/',
+			},
+			social: [
+				{ icon: 'github', label: 'GitHub', href: 'https://github.com/MikeLuu99/anton-fs' },
+			],
+			sidebar: [
+				{ label: 'Home', link: '/' },
+				{
+					label: 'Get started',
+					items: [
+						{ slug: 'getting-started/introduction', label: 'Introduction' },
+						{ slug: 'getting-started/build-and-test', label: 'Build and test' },
+						{ slug: 'getting-started/how-it-works', label: 'How access control works' },
+					],
+				},
+				{
+					label: 'Administrators',
+					items: [
+						{ slug: 'admin/storage', label: 'Storage with PostgreSQL and R2' },
+						{ slug: 'admin/gateway', label: 'Configure the gateway' },
+						{ slug: 'admin/local-docker', label: 'Host locally with Docker' },
+						{ slug: 'admin/fly', label: 'Deploy to Fly.io' },
+					],
+				},
+				{
+					label: 'Developers',
+					items: [
+						{ slug: 'developers/mount', label: 'Mount a project' },
+						{ slug: 'developers/linux', label: 'Linux client' },
+						{ slug: 'developers/macos', label: 'macOS client' },
+						{ slug: 'developers/troubleshooting', label: 'Revocation and troubleshooting' },
+					],
+				},
+				{
+					label: 'Agents',
+					items: [
+						{ slug: 'agents/run', label: 'Run an agent' },
+						{ slug: 'agents/sandbox', label: 'Sandbox boundary' },
+					],
+				},
+				{
+					label: 'Reference',
+					items: [{ autogenerate: { directory: 'reference' } }],
+				},
+			],
+		}),
+	],
+});

@@ -1,0 +1,89 @@
+---
+title: Build and test
+description: Build the CLI and run unit, boundary, and disposable integration tests.
+---
+
+import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
+
+Run commands from the repository root. Building requires **Go 1.26 or newer**.
+
+```sh
+make build
+make test
+make vet
+bin/anton-fs help
+```
+
+The executable is `bin/anton-fs`. Unit tests run on macOS and Linux. Running sandboxed tasks requires Linux with Bubblewrap, namespaces, and delegated cgroup v2 controllers.
+
+## Make targets
+
+| Target | Action |
+| --- | --- |
+| `make build` | Build `bin/anton-fs`. |
+| `make test` | Run `go test -race ./...`. |
+| `make vet` | Run `go vet ./...`. |
+| `make fmt` | Run `go fmt ./...`. |
+| `make worker-build` | Build the Linux worker image with a pinned JuiceFS binary. |
+| `make worker-check` | Validate the root `.env` inside the Linux worker image. |
+| `make test-linux` | Build the worker and run the disposable Linux/FUSE boundary tests. |
+| `make local-up` / `make local-down` | Start or stop the local Docker / OrbStack worker. |
+| `make test-deploy` | Validate the Fly preparation script and entrypoint. |
+
+## Disposable Linux integration test
+
+`make test-linux` runs an automated test against a real, disposable JuiceFS FUSE mount:
+
+```sh
+make test-linux
+```
+
+On macOS this runs in a Linux Docker VM. It exercises filesystem operations, two-user permissions, actual SSHFS mounts, Git commits, revocation, cancellation, and cgroup cleanup. It needs a privileged container on a disposable Docker VM or a dedicated worker.
+
+<Aside type="note" title="No cloud writes">
+	The test loads no `.env` and makes no writes to Neon or R2. It uses SQLite
+	metadata and local file objects inside the disposable container. No macOS FUSE
+	installation is needed.
+</Aside>
+
+## Opt-in kernel boundary tests
+
+Linux integration tests are opt-in. When enabled, unavailable isolation is a test failure. On a dedicated Linux worker with a delegated parent:
+
+```sh
+SANDBOX_INTEGRATION=1 \
+SANDBOX_CGROUP_PARENT=/sys/fs/cgroup/juicefs-agents \
+SANDBOX_DATA_PARENT=/srv/juicefs \
+go test -v ./pkg/sandbox
+```
+
+<Tabs>
+	<TabItem label="macOS Docker VM">
+		```sh
+		docker build -f deploy/Dockerfile.test -t anton-fs-test .
+		CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -o /tmp/sandbox.test ./pkg/sandbox
+		docker run --rm --privileged --cgroupns=host \
+		  -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
+		  -v /tmp/sandbox.test:/sandbox.test:ro \
+		  -e SANDBOX_INTEGRATION=1 -e SANDBOX_CGROUP_PARENT=/sys/fs/cgroup \
+		  anton-fs-test
+		```
+		Use `GOARCH=amd64` for an x86 Docker VM. The privileged test container can modify the VM's cgroups; use a disposable VM, not a shared production worker.
+	</TabItem>
+	<TabItem label="Local checks">
+		```sh
+		make test
+		make vet
+		python3 scripts/test-prepare-fly.py
+		bash -n deploy/fly/entrypoint.sh
+		```
+		These need no cloud credentials.
+	</TabItem>
+</Tabs>
+
+<Aside type="caution">
+	Policy and validation tests run without Linux services. The kernel boundary tests
+	launch two agents concurrently and cover read/write grants, hidden directories,
+	symlinks, subprocesses, host network denial, mount and user namespace attempts,
+	cgroup limits, cancellation, execution failures, and cleanup.
+</Aside>
