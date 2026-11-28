@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""Checks that deployment packaging preserves scope and keeps credentials private."""
+
+import base64
+import importlib.util
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+spec = importlib.util.spec_from_file_location("prepare_fly", Path(__file__).with_name("prepare-fly.py"))
+prepare = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(prepare)
+
+
+class BundleTests(unittest.TestCase):
+    def setUp(self):
+        self.env = dict(META_URL="postgres://user@example.invalid/db?sslmode=verify-full",
+                        META_PASSWORD="quotes' dollars$ `literal`", R2_ENDPOINT="https://example.r2.cloudflarestorage.com",
+                        R2_BUCKET="example", ACCESS_KEY="access", SECRET_KEY="secret", JUICEFS_VOLUME="anton-fs",
+                        JUICEFS_MOUNTPOINT="/old/mount", UNRELATED_SECRET="do-not-export")
+        self.cfg = json.loads((Path(__file__).resolve().parent.parent / "config/gateway.example.json").read_text())
+        for user in self.cfg["Users"].values():
+            user["PublicKeys"] = ["ssh-ed25519 example-public-key"]
+        for project in self.cfg["Projects"].values():
+            project.update(Root="/old/mount/team/data", RunsRoot="/old/mount/team/runs")
+
+    def test_secrets_round_trip_and_scopes(self):
+        bundle = prepare.make_bundle(self.env, self.cfg, b"private host key\n")
+        settings = dict(line.split("=", 1) for line in bundle["dashboard.secret"].decode().splitlines())
+        self.assertEqual(len(settings), 3)
+        self.assertEqual(base64.b64decode(settings["ANTONFS_SSH_HOST_KEY"]), b"private host key\n")
+        gateway = json.loads(base64.b64decode(settings["ANTONFS_GATEWAY_CONFIG"]))
+        self.assertEqual(gateway["Projects"]["acme"]["Root"], "/srv/juicefs/team/data")
+        self.assertEqual(gateway["Projects"]["acme"]["Roles"], self.cfg["Projects"]["acme"]["Roles"])
+        self.assertEqual(gateway["Users"], self.cfg["Users"])
+        self.assertEqual(gateway["Listen"], "0.0.0.0:2222")
+        self.assertNotIn(b"UNRELATED_SECRET", bundle["storage.secret"])
+        # Shell quoting must preserve a password literally, without substitutions.
+        result = subprocess.run(["bash", "-c", bundle["storage.secret"].decode() + '\nprintf %s "$META_PASSWORD"'],
+                                capture_output=True, check=True)
+        self.assertEqual(result.stdout.decode(), self.env["META_PASSWORD"])
+
+    def test_reject_scope_escape_and_volume_root(self):
+        for path in ("/elsewhere/data", "/old/mount", "/old/mount/../escape", "/old/mount/team/./data"):
+            with self.subTest(path=path):
+                self.cfg["Projects"]["acme"]["Root"] = path
+                with self.assertRaises(ValueError):
+                    prepare.make_bundle(self.env, self.cfg, b"key")
+
+    def test_reject_password_in_url(self):
+        self.env["META_URL"] = "postgres://user:password@example.invalid/db"
+        with self.assertRaises(ValueError):
+            prepare.make_bundle(self.env, self.cfg, b"key")
+
+    def test_source_errors_do_not_print_credentials(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env = Path(directory) / "storage.secret"
+            env.write_text("echo do-not-print-password >&2\nfalse\n")
+            result = subprocess.run([sys.executable, str(Path(prepare.__file__)), "--env", str(env),
+                                     "--gateway", "unused", "--host-key", "unused"], capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn(b"do-not-print-password", result.stdout + result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

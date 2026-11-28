@@ -19,7 +19,7 @@ COPY pkg ./pkg
 COPY internal ./internal
 RUN CGO_ENABLED=0 go build -buildvcs=false -trimpath -o /out/anton-fs .
 
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim AS worker-base
 RUN apt-get update && apt-get install -y --no-install-recommends \
       bash bubblewrap ca-certificates fuse3 util-linux && \
     rm -rf /var/lib/apt/lists/* && mkdir -p /run/anton-fs
@@ -28,3 +28,13 @@ COPY scripts/storage.sh /opt/anton-fs/storage.sh
 WORKDIR /opt/anton-fs
 ENTRYPOINT ["bash", "/opt/anton-fs/storage.sh"]
 CMD ["check", "/run/anton-fs/storage.env"]
+
+FROM worker-base AS hosted
+RUN apt-get update && apt-get install -y --no-install-recommends jq && \
+    rm -rf /var/lib/apt/lists/*
+COPY deploy/fly/entrypoint.sh /opt/anton-fs/entrypoint.sh
+ENTRYPOINT ["bash", "/opt/anton-fs/entrypoint.sh"]
+CMD ["serve"]
+
+# Preserve the existing default worker image behavior for local checks/tests.
+FROM worker-base AS worker

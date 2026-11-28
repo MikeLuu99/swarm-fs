@@ -1,0 +1,50 @@
+# Choose an available app name before deployment. Credentials are Fly secrets.
+app = "anton-fs"
+primary_region = "sea"
+kill_signal = "SIGTERM"
+kill_timeout = "30s"
+
+[build]
+  dockerfile = "deploy/Dockerfile.worker"
+  build-target = "hosted"
+
+[deploy]
+  strategy = "immediate"
+
+[[vm]]
+  cpu_kind = "shared"
+  cpus = 2
+  memory = "2gb"
+
+[[services]]
+  protocol = "tcp"
+  internal_port = 2222
+  auto_stop_machines = "off"
+  auto_start_machines = false
+  min_machines_running = 1
+
+  [[services.ports]]
+    port = 2222
+    handlers = []
+
+  [services.concurrency]
+    type = "connections"
+    soft_limit = 8
+    hard_limit = 16
+
+  [[services.tcp_checks]]
+    grace_period = "180s"
+    interval = "15s"
+    timeout = "5s"
+
+[[files]]
+  guest_path = "/run/anton-fs/storage.env"
+  secret_name = "ANTONFS_STORAGE_ENV"
+
+[[files]]
+  guest_path = "/run/anton-fs/gateway.json"
+  secret_name = "ANTONFS_GATEWAY_CONFIG"
+
+[[files]]
+  guest_path = "/run/anton-fs/host_key"
+  secret_name = "ANTONFS_SSH_HOST_KEY"
