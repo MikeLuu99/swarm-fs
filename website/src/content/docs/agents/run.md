@@ -3,7 +3,7 @@ title: Run an agent
 description: Use the trusted local launcher to run agent code in a sandbox with role grants.
 ---
 
-A local mount carries the access of the signed-in user. Every local process that can reach the mount uses those permissions. Local execution stays outside the worker's Bubblewrap sandbox and cgroups.
+A local mount carries the access of the signed-in user. Every local process that can reach the mount uses those permissions. Local execution stays outside the worker's gVisor sandbox and cgroups.
 
 To run agent code within the server's execution boundary, use the separate trusted local launcher on a prepared Linux worker:
 
@@ -55,4 +55,4 @@ File tools and MCP subprocesses should run through the same `Runner`. Direct fil
 
 ## What is planned
 
-Remote execution APIs, SDK/MCP adapters, delegated agent identities, prepared dependency environments, and a gVisor backend are future work. The launcher does not watch for policy changes. To revoke its grants, terminate affected runs and prepare new specifications. The mount gateway watches its authorization configuration and cancels affected mount sessions automatically.
+Remote execution APIs, SDK/MCP adapters, delegated agent identities, prepared dependency environments, are future work. The launcher does not watch for policy changes. To revoke its grants, terminate affected runs and prepare new specifications. The mount gateway watches its authorization configuration and cancels affected mount sessions automatically.

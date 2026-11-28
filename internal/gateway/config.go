@@ -45,7 +45,7 @@ type Config struct {
 	WorkerExecutable  string
 	MaxSessionSeconds int
 	MaxConnections    int
-	Runner            sandbox.BubblewrapRunner
+	Runner            sandbox.RunnerConfig
 	Users             map[string]User
 	Projects          map[string]sandbox.Policy
 	Board             *board.Config `json:",omitempty"`
@@ -83,6 +83,9 @@ func DecodeConfig(data []byte) (*Config, error) {
 	}
 	if !filepath.IsAbs(cfg.HostKeyFile) || !filepath.IsAbs(cfg.WorkerExecutable) || filepath.Clean(cfg.WorkerExecutable) != cfg.WorkerExecutable {
 		return nil, fmt.Errorf("host key and sandbox worker executable must be absolute paths")
+	}
+	if err := cfg.Runner.Validate(); err != nil {
+		return nil, err
 	}
 	if cfg.Listen == "" || cfg.MaxSessionSeconds < 1 || cfg.MaxSessionSeconds > 86400 || cfg.MaxConnections < 1 || cfg.MaxConnections > 4096 {
 		return nil, fmt.Errorf("listen address, session lifetime (1..86400 seconds), and connection limit (1..4096) required")
@@ -183,7 +186,8 @@ func (c *Config) authorize(login string, key ssh.PublicKey) (access, error) {
 		Worker   string
 		Lifetime int
 		Board    *board.Config
-	}{user, a.policy, c.WorkerExecutable, c.MaxSessionSeconds, c.Board})
+		Runner   sandbox.RunnerConfig
+	}{user, a.policy, c.WorkerExecutable, c.MaxSessionSeconds, c.Board, c.Runner})
 	if err != nil {
 		return access{}, errors.New("cannot resolve access policy")
 	}

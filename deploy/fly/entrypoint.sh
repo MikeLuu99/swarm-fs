@@ -80,11 +80,11 @@ cat > "$probe/policy.json" <<JSON
     "RunsRoot": "$probe/mount/runs",
     "RuntimeRoot": "/srv/agent-runtime",
     "Identity": {"UID": 1000, "GID": 1000},
-    "Limits": {"MemoryBytes": 134217728, "PIDs": 32, "CPUQuota": 100000},
+    "Limits": {"MemoryBytes": 536870912, "PIDs": 256, "CPUQuota": 100000},
     "Agents": {"preflight": ["preflight"]},
     "Roles": {"preflight": [{"Path": "data", "Target": "/project"}]}
   },
-  "Runner": {"Executable": "/usr/bin/bwrap", "CgroupParent": "$cgroup_parent"}
+  "Runner": {"Type": "gvisor", "Executable": "/usr/local/bin/runsc", "CgroupParent": "$cgroup_parent"}
 }
 JSON
 # Exercises namespace creation, FUSE binds, clone3 placement, and cgroup cleanup.
@@ -96,7 +96,7 @@ if ! /usr/local/bin/anton-fs -config "$probe/policy.json" -agent preflight -- \
 fi
 juicefs umount "$probe/mount"
 probe_mounted=0
-echo 'Worker preflight passed: FUSE, Bubblewrap, cgroup v2, clone3, and cleanup.'
+echo 'Worker preflight passed: FUSE, gVisor, cgroup v2, clone3, and cleanup.'
 if [[ $mode == preflight ]]; then exit 0; fi
 
 for file in /run/anton-fs/storage.env /run/anton-fs/host_key; do

@@ -462,7 +462,7 @@ func Doctor(ctx context.Context, out io.Writer) error {
 	if _, err := fmt.Fprintln(out, "OK: Linux Docker engine and Docker Compose."); err != nil {
 		return err
 	}
-	_, err := fmt.Fprintln(out, "Worker startup checks FUSE, Bubblewrap, cgroup v2, and clone3 before serving.")
+	_, err := fmt.Fprintln(out, "Worker startup checks FUSE, gVisor, cgroup v2, and clone3 before serving.")
 	return err
 }
 
@@ -574,7 +574,7 @@ func normalizeGateway(cfg *gateway.Config, sourceMount string) error {
 	cfg.Listen = "0.0.0.0:2222"
 	cfg.HostKeyFile = "/run/anton-fs/host_key"
 	cfg.WorkerExecutable = "/usr/local/bin/anton-fs"
-	cfg.Runner = sandbox.BubblewrapRunner{Executable: "/usr/bin/bwrap", CgroupParent: "/sys/fs/cgroup/anton-fs-tasks"}
+	cfg.Runner = sandbox.RunnerConfig{Type: "gvisor", Executable: "/usr/local/bin/runsc", CgroupParent: "/sys/fs/cgroup/anton-fs-tasks"}
 	return nil
 }
 

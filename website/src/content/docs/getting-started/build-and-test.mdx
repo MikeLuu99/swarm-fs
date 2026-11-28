@@ -15,7 +15,7 @@ make lint
 bin/swarm-fs help
 ```
 
-The primary executable is `bin/swarm-fs`. `bin/swarm-file-system`, `bin/anton`, and `bin/anton-fs` remain compatible aliases. Existing configuration and worker paths retain their legacy names. Unit tests run on macOS and Linux. To run sandboxed tasks, you need Linux with Bubblewrap, namespaces, and delegated cgroup v2 controllers.
+The primary executable is `bin/swarm-fs`. `bin/swarm-file-system`, `bin/anton`, and `bin/anton-fs` remain compatible aliases. Existing configuration and worker paths retain their legacy names. Unit tests run on macOS and Linux. To run sandboxed tasks, you need Linux with runsc, namespaces, and delegated cgroup v2 controllers.
 
 ## Make targets
 
@@ -70,7 +70,7 @@ Use `make lint-fmt` to fix import and formatting issues, then rerun `make lint`.
 runs on pull requests, pushes to `main`, version tags, and manual dispatch. It checks:
 
 - Lint, race tests, vet, builds, and deployment-script checks on Linux and macOS.
-- Actual Bubblewrap, cgroup v2, JuiceFS/FUSE, and SSHFS boundaries in a disposable
+- Actual gVisor, cgroup v2, JuiceFS/FUSE, and SSHFS boundaries in a disposable
   privileged Linux container. No storage credentials are supplied.
 - Dashboard Astro/TypeScript checks and Playwright Chromium browser tests.
 - The public documentation build.

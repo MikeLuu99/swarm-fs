@@ -3,7 +3,7 @@ title: Configure the gateway
 description: Generate a host key, configure users and projects, and start the SSH/SFTP gateway.
 ---
 
-The gateway exposes a project through an authenticated SSH/SFTP service. The Linux worker mounts JuiceFS. It resolves the user's roles. It starts an SFTP worker inside a Bubblewrap sandbox. SSHFS makes that view available as a local directory. PostgreSQL credentials and R2 keys stay on the worker.
+The gateway exposes a project through an authenticated SSH/SFTP service. The Linux worker mounts JuiceFS. It resolves the user's roles. It starts an SFTP worker inside a gVisor sandbox. SSHFS makes that view available as a local directory. PostgreSQL credentials and R2 keys stay on the worker.
 
 This prototype uses administrator-approved SSH public keys. The [local admin dashboard](/swarm-fs/admin/dashboard/) manages keys, memberships, and directory roles through reviewed policy changes. Browser SSO, delegated administrators, and automatic client installation remain future work.
 
@@ -34,7 +34,7 @@ Keep the private host key readable only by the service account. Distribute its `
 | `WorkerExecutable` | Executable **inside the sandbox runtime**, normally `/usr/local/bin/anton-fs` |
 | `MaxSessionSeconds` | Maximum connection lifetime, from 1 to 86400 seconds |
 | `MaxConnections` | Maximum concurrent SSH connections, including handshakes |
-| `Runner` | Trusted Bubblewrap executable and delegated cgroup parent |
+| `Runner` | Runner type, trusted executable, and delegated cgroup parent |
 | `Users` | Approved public keys and project-to-role memberships |
 | `Projects` | Worker paths, runtime, resource limits, and role grants for each project |
 

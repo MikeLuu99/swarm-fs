@@ -19,11 +19,17 @@ COPY pkg ./pkg
 COPY internal ./internal
 RUN CGO_ENABLED=0 go build -buildvcs=false -trimpath -o /out/anton-fs .
 
+FROM debian:bookworm-slim AS gvisor
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl bzip2 && rm -rf /var/lib/apt/lists/*
+COPY scripts/install-gvisor.sh /tmp/install-gvisor.sh
+RUN bash /tmp/install-gvisor.sh /opt/gvisor
+
 FROM debian:bookworm-slim AS worker-base
 RUN apt-get update && apt-get install -y --no-install-recommends \
       bash bubblewrap ca-certificates fuse3 util-linux && \
     rm -rf /var/lib/apt/lists/* && mkdir -p /run/anton-fs
 COPY --from=build /out/ /usr/local/bin/
+COPY --from=gvisor /opt/gvisor/ /usr/local/bin/
 COPY scripts/storage.sh /opt/anton-fs/storage.sh
 WORKDIR /opt/anton-fs
 ENTRYPOINT ["bash", "/opt/anton-fs/storage.sh"]

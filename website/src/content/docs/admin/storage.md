@@ -5,7 +5,7 @@ description: Configure a JuiceFS volume backed by PostgreSQL metadata and Cloudf
 
 The agent sandbox runs over an existing JuiceFS mount. Configure JuiceFS with `--storage s3` for Cloudflare R2 and a `postgres://` metadata URL. Both backends already exist. The sandbox policy and runner do not depend on the backend choice.
 
-The trusted worker holds the database password, R2 credentials, and object cache. Agents receive directory mounts through Bubblewrap. Agents use ordinary filesystem operations. The host JuiceFS client sends network requests to PostgreSQL and R2, even though task networking is disabled. The bucket contains JuiceFS objects. It is not a directly browsable copy of the project tree.
+The trusted worker holds the database password, R2 credentials, and object cache. Agents receive directory mounts through gVisor. Agents use ordinary filesystem operations. The host JuiceFS client sends network requests to PostgreSQL and R2, even though task networking is disabled. The bucket contains JuiceFS objects. It is not a directly browsable copy of the project tree.
 
 :::note[Adding secrets does not migrate a demo]
 A demo or test uses SQLite metadata and local file objects. Adding cloud secrets to `.env` does not switch an existing demo to cloud storage. The gateway serves the filesystem under its configured project `Root`.
@@ -76,7 +76,7 @@ make worker-check
 
 `worker-check` mounts the root `.env` read-only. It runs the check in the container. The container has `/usr/local/bin/juicefs` installed. This also works from macOS with a Linux Docker VM.
 
-The worker image includes swarm-fs, Bubblewrap, and FUSE tools. Its default check requests no special privileges. It performs no remote writes.
+The worker image includes swarm-fs, gVisor, and FUSE tools. Its default check requests no special privileges. It performs no remote writes.
 
 `check` validates local settings. It verifies that the executable advertises `--no-internal`. It does not connect to PostgreSQL or R2. It does not initialize a volume or prove cloud connectivity. The binary must include both `postgres` and `s3`. A minimal build compiled with `nopg` is unsuitable.
 

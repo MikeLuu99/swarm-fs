@@ -72,7 +72,13 @@ func TestBubblewrapFailsClosed(t *testing.T) {
 
 // Integration tests are opt-in but fail, rather than skip, when enabled on an
 // unsuitable Linux worker. A static BusyBox provides a credential-free runtime.
-func TestBubblewrapIntegration(t *testing.T) {
+func TestSandboxIntegration(t *testing.T) {
+	for _, backend := range []string{"bubblewrap", "gvisor"} {
+		t.Run(backend, func(t *testing.T) { testSandboxIntegration(t, backend) })
+	}
+}
+
+func testSandboxIntegration(t *testing.T, backend string) {
 	if os.Getenv("SANDBOX_INTEGRATION") != "1" {
 		t.Skip("set SANDBOX_INTEGRATION=1 on a delegated cgroup v2 Linux worker")
 	}
@@ -92,8 +98,13 @@ func TestBubblewrapIntegration(t *testing.T) {
 	if err := writeControl(filepath.Join(group, "cgroup.subtree_control"), "+cpu +memory +pids"); err != nil {
 		t.Fatal(err)
 	}
-	r := BubblewrapRunner{Executable: "/usr/bin/bwrap", CgroupParent: group}
+	r := RunnerConfig{Type: backend, Executable: "/usr/bin/bwrap", CgroupParent: group}
+	if backend == "gvisor" {
+		r.Executable = "/usr/local/bin/runsc"
+	}
 	p := testPolicy(t)
+	p.Limits.MemoryBytes = 512 << 20
+	p.Limits.PIDs = 256
 	if parent := os.Getenv("SANDBOX_DATA_PARENT"); parent != "" {
 		if err := checkJuiceFSControls(parent); err == nil {
 			t.Fatal("SANDBOX_DATA_PARENT must point to a JuiceFS mount root; granting it must be rejected")
@@ -271,6 +282,7 @@ echo passed > /output/commands-result
 		s, run, err := p.Prepare("alice", []string{"/bin/sh", "-c", `
 set -eu
 /bin/sh -c 'while :; do echo alive >> /output/heartbeat; sleep .02; done' &
+while test ! -s /output/heartbeat; do sleep .01; done
 echo ready > /output/ready
 wait
 `})
@@ -304,15 +316,17 @@ wait
 		if err != nil || len(groups) != 1 {
 			t.Fatalf("expected one cgroup: %v %v", groups, err)
 		}
-		for name, want := range map[string]string{"memory.max": "67108864", "memory.swap.max": "0", "pids.max": "32", "cpu.max": "50000 100000"} {
+		for name, want := range map[string]string{"memory.max": "536870912", "memory.swap.max": "0", "pids.max": "256", "cpu.max": "50000 100000"} {
 			data, err := os.ReadFile(filepath.Join(groups[0], name))
 			if err != nil || strings.TrimSpace(string(data)) != want {
 				t.Errorf("%s: %q %v", name, data, err)
 			}
 		}
+		cancelStarted := time.Now()
 		cancel()
 		select {
 		case err := <-done:
+			t.Logf("cancellation through cgroup cleanup: %.3f ms", float64(time.Since(cancelStarted))/float64(time.Millisecond))
 			if !errors.Is(err, context.Canceled) {
 				t.Fatalf("cancellation: %v %s", err, out.String())
 			}
@@ -354,6 +368,34 @@ echo escaped > /output/escaped
 		}
 	})
 
+	t.Run("process limit", func(t *testing.T) {
+		s, run, err := p.Prepare("alice", []string{"/bin/sh", "-c", `set -eu
+ulimit -u 8
+echo started >/output/started
+n=0
+while test "$n" -lt 64; do sleep 10 & n=$((n+1)); done
+echo escaped >/output/escaped
+wait`})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if backend == "bubblewrap" {
+			s.Limits.PIDs = 16
+		}
+		err = r.Run(ctx, s, io.Discard, io.Discard)
+		if err == nil || errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("process limit not enforced: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(run, "output/started")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(run, "output/escaped")); !os.IsNotExist(err) {
+			t.Fatal("task exceeded process limit")
+		}
+	})
+
 	t.Run("descendants on normal exit", func(t *testing.T) {
 		s, run, err := p.Prepare("alice", []string{"/bin/sh", "-c", `(sleep .1; echo escaped > /output/escaped) & exit 0`})
 		if err != nil {
@@ -369,6 +411,10 @@ echo escaped > /output/escaped
 			t.Fatal("background process survived normal exit")
 		}
 	})
+
+	if backend == "gvisor" {
+		t.Run("controller death", func(t *testing.T) { testGVisorControllerDeath(t, p, r, group) })
+	}
 
 	t.Run("setup and exec failures", func(t *testing.T) {
 		for _, command := range [][]string{{"/missing-executable"}, {"/bin/sh", "-c", "exit 7"}} {

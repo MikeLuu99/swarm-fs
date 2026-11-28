@@ -1,29 +1,24 @@
-# anton-fs sandbox
+# swarm-fs sandbox
 
-This project provides a trusted Go controller and a Bubblewrap runner for agents that work on an already-mounted JuiceFS volume. The controller leaves metadata engines and existing POSIX permissions unchanged. The controller enforces RBAC when it constructs each process's mount namespace.
+The trusted Go controller builds a runtime-independent specification from roles and launches each task with **gVisor (`runsc`, systrap)** and cgroup v2. JuiceFS remains an external executable on the trusted worker. New deployment configs select gVisor. Bubblewrap remains an explicitly selectable backend for older deployments and comparisons; execution never falls back between backends.
 
-`pkg/sandbox.Policy` maps controller-selected agents to roles. Each role grants a directory under `Root`, its sandbox target, and read or write access. Agents receive all grants from their assigned roles. The controller rejects conflicting or overlapping grants. Targets must be under `/memory`, `/inputs`, or `/project`. `/memory` and `/inputs` are always read-only. Each preparation also creates unique writable `/work` and `/output` directories under `RunsRoot`.
+## Configuration and requirements
 
-The [example policy](../config/policy.example.json) shows:
+```json
+"Runner": {
+  "Type": "gvisor",
+  "Executable": "/usr/local/bin/runsc",
+  "CgroupParent": "/sys/fs/cgroup/juicefs-agents"
+}
+```
 
-| Directory | Frontend agent | Backend agent |
-| --- | --- | --- |
-| Frontend memory | Read | Hidden |
-| Backend memory | Hidden | Read |
-| Task inputs | Read | Read |
-| Project frontend | Read/write | Read |
-| Project backend | Hidden | Read/write |
-| Work and output | Private per run | Private per run |
+- A root Linux worker on amd64 or arm64, user namespaces, and cgroup v2 with `clone3(CLONE_INTO_CGROUP)` and `cgroup.kill` (Linux 5.14+).
+- An empty delegated cgroup parent with `cpu`, `memory`, and `pids` enabled. The controller runs outside that parent. The runner never changes parent settings.
+- The complete pinned gVisor release, **release-20261123.1**, including `gvisor-bin/` beside `runsc`. The Docker images install it using architecture-specific SHA-512 checksums. Installing only the runsc executable is insufficient for this release.
+- A trusted, minimal root filesystem with required executables/libraries and real target directories: `/proc`, `/dev`, `/tmp`, `/work`, `/output`, and each grant target. Never use host `/` as the runtime or include credentials/caches in it.
+- A nonzero task UID and GID. Examples use 1000:1000, **512 MiB**, **256 host tasks**, and one CPU. Limits include runsc, its sentry, its filesystem proxy, and application processes. These are example budgets, not a guaranteed minimum or automatic increase to existing limits.
 
-## Worker requirements
-
-- Linux with user, mount, PID, network, IPC, UTS, and cgroup namespaces enabled.
-- Bubblewrap 0.8 or newer, including `--disable-userns` and `--assert-userns-disabled`. Use a maintained distribution security update.
-- cgroup v2, `clone3(CLONE_INTO_CGROUP)` (Linux 5.7+), and `cgroup.kill` (Linux 5.14+). The outer runtime must permit these operations.
-- An empty cgroup parent that the worker manager delegates to the controller, with `cpu`, `memory`, and `pids` enabled in `cgroup.subtree_control`. The controller must run outside this parent, with permission to create and launch into its child cgroups. Enabling controllers and arranging delegation belong to worker provisioning. The runner does not alter parent settings.
-- A trusted, minimal runtime directory with the required executables and libraries, and without host credentials, sockets, or caches. A read-only bind mount exposes the entire runtime directory. Never use the host `/` as this runtime.
-
-Every mount target must already exist as a real directory in the runtime, including `/proc`, `/dev`, `/tmp`, `/work`, and `/output`. The supplied runtime recipe includes Python, a shell, their libraries, and the example mount targets. Build the runtime and export it into a new, empty runtime directory:
+To build a Python runtime into a **new, empty** directory:
 
 ```sh
 docker build -f deploy/Dockerfile.runtime -t anton-fs-runtime .
@@ -33,105 +28,41 @@ docker export "$runtime_container" | tar -x -C /srv/agent-runtime
 docker rm "$runtime_container"
 ```
 
-The resulting Python executable is `/usr/local/bin/python3` inside the sandbox. This preparation uses Docker to build the runtime. Task execution uses Bubblewrap. For a smaller shell-only runtime, static BusyBox is sufficient:
+Python is `/usr/local/bin/python3` inside the sandbox. Static BusyBox is sufficient for shell-only tests. Install gVisor inside a Linux worker with `sudo bash scripts/install-gvisor.sh`, or use the supplied worker image.
+
+Existing configs with no `Runner.Type` keep their historical Bubblewrap behavior. An explicit `"Type": "bubblewrap"` uses its configured trusted executable (normally `/usr/bin/bwrap`). A missing runsc binary, unsupported flag, kernel restriction, or insufficient budget fails execution. Changing the configured runner revokes active gateway sessions.
+
+## Filesystem and isolation
+
+`Policy` maps identities to roles. Grants are relative to `Root`, target `/memory`, `/inputs`, or `/project`, and may not overlap. Memory and inputs are read-only. Every run gets private writable `/work` and `/output`; optional persistent state is private per authenticated identity. Agents cannot select roles, host sources, or the runtime. Source and target ancestors must be real, controller-owned directories. Symlinks inside grants resolve within the sandbox view.
+
+The controller maps its host identity to the task's UID/GID in an outer user namespace. runsc's single-ID rootless mapping preserves that identity for the filesystem proxy's JuiceFS operations. This preserves existing ownership and 0700 run/state directories, including `chmod` behavior, without chowning existing data. The trusted launcher has namespace capabilities during initialization; the guest receives **no capabilities**, `noNewPrivileges`, a cleared environment, and only explicit stdin/stdout/stderr streams. Guest mount and namespace-changing syscalls are denied by OCI seccomp. gVisor also mediates application system calls through its userspace kernel.
+
+The runtime root is read-only, `/proc`, `/dev`, and `/tmp` are private, and binds preserve the granted access mode. Host networking and host Unix-socket/FIFO forwarding are disabled. Network policy remains `disabled`; the trusted controller performs model calls. The sentry uses the filesystem proxy (`directfs=false`). `overlay2=none` makes authorized writes persist to JuiceFS. `file-access-mounts=shared` keeps updates visible between agents instead of assuming exclusive ownership.
+
+**Mount JuiceFS with `--no-internal`; `--hide-internal` is insufficient. Never grant the JuiceFS mount root.** The runner rejects exposed `.control` files and the special root `.config` inode. These controls can bypass the path view. Storage credentials, object cache, metadata client, board database, and control service stay outside task mounts and environment.
+
+Shared gofer mounts have a compatibility limit in the pinned release: `renameat2(RENAME_NOREPLACE)` returns `EINVAL`. Therefore **SFTP v3 `Rename` fails closed** on gVisor, even for an absent destination. Use the supported POSIX rename extension (`PosixRename` in the Go SFTP client); it has ordinary replacement semantics. SSHFS/Git and shell `mv` work in the integration tests. Never emulate no-replace with a separate existence check followed by an overwriting rename: another agent can create the destination between those operations. Applications requiring atomic no-replace must use another supported backend until upstream supports it on shared mounts.
+
+Directory grants expose their contents, including hard links. Keep private data and service endpoints out of granted trees. Grant roots and ancestors must not be renamed by another client. Disk usage and captured output need separate quotas; cgroups do not limit persistent filesystem capacity. Local commands accessing a laptop's mount remain outside the server sandbox.
+
+## Limits and lifecycle
+
+Before any runtime code executes, the controller creates a cgroup, sets `memory.max`, `memory.swap.max=0`, `memory.oom.group=1`, `pids.max`, and `cpu.max`, then starts runsc atomically inside it. `CPUQuota` is CPU microseconds per 100000-microsecond period. gVisor also receives the budgets in OCI; a hard `RLIMIT_NPROC` limits guest processes. The host PID limit includes runtime threads and can be reached before the guest limit. No controller is optional.
+
+SIGINT, SIGTERM, context cancellation, timeout, normal exit, and execution failure kill remaining descendants with `cgroup.kill`, wait for an empty group, and remove it. Cleanup errors propagate. Runtime bundles are private temporary directories removed after cgroup cleanup succeeds. The launcher sets a parent-death signal; attached runsc also ties its sentry/gofer lifetime to the launcher. A SIGKILL integration test confirms the task stops after controller death. The worker manager must reclaim abandoned empty cgroups, temporary bundles, and retained run directories after an abrupt death.
+
+The local launcher does not watch policy files; terminate affected runs to revoke them. The gateway watches authorization configuration and cancels changed/revoked sessions. Browser SSO, remote arbitrary-code execution APIs, and model/tool orchestration remain future work.
+
+## Validation and latency
 
 ```sh
-mkdir -p /srv/agent-runtime/bin /srv/agent-runtime/proc \
-  /srv/agent-runtime/dev /srv/agent-runtime/tmp \
-  /srv/agent-runtime/work /srv/agent-runtime/output \
-  /srv/agent-runtime/memory /srv/agent-runtime/inputs \
-  /srv/agent-runtime/project/frontend /srv/agent-runtime/project/backend
-cp /bin/busybox /srv/agent-runtime/bin/busybox
-ln -s busybox /srv/agent-runtime/bin/sh
-ln -s busybox /srv/agent-runtime/bin/cat
+make test vet lint test-deploy
+SWARM_BENCHMARK_DIR="$PWD/bin/sandbox-latency" make test-linux
 ```
 
-Use a **statically linked** BusyBox for this alternative. Additional tools need an administrator-built runtime with their libraries and data. The controller's host UID/GID is mapped to `Identity` inside the sandbox. `Identity` does not impersonate another host user. The controller needs POSIX access to the underlying JuiceFS directories. A FUSE mount that another user made must permit the controller's access through the existing JuiceFS mount options.
+The disposable Linux suite uses fresh local SQLite metadata and local object storage behind a real JuiceFS/FUSE mount. It loads no `.env` or cloud credentials. Both backends run the same directory/RBAC, symlink, subprocess, networking, mount/namespace, memory, PID, cancellation, and cleanup cases. gVisor additionally tests controller SIGKILL. SSH/SFTP and actual SSHFS cover private state, shared reads, read-only denials, Git, revocation, unmount, and cancellation. Persistent cache tests cover restart, cache loss, disk pressure, and content hashes.
 
-## Launch two agents
+Latency JSON contains raw observations, medians, and nearest-rank p95 values: 3 warmups and 30 measured samples per backend/operation. Each observation is bounded by the suite timeout; individual task lifecycle runs have a 10-second deadline. CI uploads only those JSON files. Results are informational rather than a timing-based pass/fail test. See [the latency report](gvisor-latency.md) for the measured environment and limits.
 
-Use the [R2 and PostgreSQL storage setup](storage.md) to prepare the shared worker mount. It uses the existing JuiceFS S3 and PostgreSQL backends.
-
-Mount JuiceFS once on the worker at `/srv/juicefs`, with the existing mount workflow and a binary that supports **`--no-internal`**. `--hide-internal` only changes directory listings and is insufficient. JuiceFS otherwise exposes `.control` inside every directory. Its inode-based operations bypass scoped path views. The runner rejects sources that expose `.control` or `.jfs.control`. It also rejects a grant of the JuiceFS mount root, where the internal `.config` remains available. Grant only subdirectories of the mounted volume. Keep metadata credentials and the object cache outside agent data. Create the example layout as the controller user:
-
-```sh
-mkdir -p /srv/juicefs/agent-data/memory/frontend \
-  /srv/juicefs/agent-data/memory/backend \
-  /srv/juicefs/agent-data/inputs \
-  /srv/juicefs/agent-data/project/frontend \
-  /srv/juicefs/agent-data/project/backend \
-  /srv/juicefs/agent-runs
-go build -o /tmp/anton-fs .
-cp config/policy.example.json /tmp/agent-policy.json
-```
-
-Adjust the trusted policy paths and delegated cgroup parent to match the worker. Run both processes concurrently from the trusted controller:
-
-```sh
-/tmp/anton-fs -config /tmp/agent-policy.json -agent frontend-agent -- \
-  /bin/sh -c 'echo frontend > /project/frontend/result; echo done > /output/status' &
-/tmp/anton-fs -config /tmp/agent-policy.json -agent backend-agent -- \
-  /bin/sh -c 'echo backend > /project/backend/result; echo done > /output/status' &
-wait
-```
-
-Each invocation prints its run directory on stderr and preserves it for review. The controller retains run directories, including failed runs. The launcher returns a nonzero status for setup, execution, cancellation, or cleanup errors. The launcher streams task stdout and stderr to the caller.
-
-The local task launcher is an operator tool, not an authentication service. In a service, derive the agent identity from authenticated controller state. Tasks must not select `-agent`, edit policy, invoke the host launcher, or submit their own `Spec`. File tools and MCP subprocesses should execute through the same `Runner`. Direct file operations in the trusted service need separate authorization. The [mount gateway](mount.md) authenticates SSH users and runs its SFTP worker through `RunWithInput`. `RunWithInput` connects an explicit protocol stream to stdin. Ordinary command runs continue to receive no stdin.
-
-## Enforced boundary and lifecycle
-
-The runner requires every namespace explicitly, drops capabilities, clears the environment, creates a new session, and disables nested user namespaces. It supplies private `/proc`, `/dev`, and `/tmp`. The runner does not forward host stdin or extra descriptors. The runner disables networking, including access to host loopback. Only `NetworkDisabled` is currently supported. Model requests run in the trusted controller.
-
-Each run gets a fresh cgroup with `memory.max`, swap disabled, `pids.max`, and `cpu.max`. `CPUQuota` is CPU microseconds per 100000-microsecond period, so 100000 allows one CPU. The runner creates the process inside that cgroup atomically, before the process can execute or fork. Missing controllers, insufficient permissions, unsupported flags, or unavailable kernel features reject execution. There is no unsandboxed fallback.
-
-SIGINT, SIGTERM, and the launcher's timeout (five minutes by default) cancel the task. The launcher writes `cgroup.kill` to cancel the task, then waits for the process tree and removes the empty cgroup. Normal and failed exits also kill remaining descendants and remove the cgroup. The launcher returns cleanup errors, including the cgroup path if processes remain. Bubblewrap's `--die-with-parent` also terminates the sandbox when the controller dies. After an abrupt controller death, the worker manager must reclaim abandoned empty cgroups and retained run directories.
-
-Keep policy files, the launcher, runtime, grant roots, run storage, and all source ancestor directories under controller administration. Tasks may modify grant contents, but must not be able to rename or replace a granted source directory through another host process or JuiceFS client. The controller rejects source and target path components that contain symlinks at preparation and launch. Symlinks *inside* grants resolve within the sandbox view. A read-only grant is a live view, not a snapshot. Authorized writers' updates remain visible.
-
-Directory grants expose all objects within them. Keep service sockets, device nodes, and hard links to private data out of granted trees. Network namespaces do not prevent communication through an exposed filesystem socket. Disk usage and captured output storage need controller-side quotas. Cgroups limit CPU, memory, and process counts, not persistent JuiceFS capacity.
-
-This is the first local prototype. Bubblewrap uses the host kernel directly. For arbitrary generated code on shared company workers, gVisor remains the intended next backend behind `sandbox.Runner` and the runtime-independent `sandbox.Spec`. Browser SSO, a model/tool service, and a gVisor implementation remain future work. The local task launcher does not watch for policy changes. To revoke its grants, terminate affected runs and prepare new specifications. The mount gateway watches its authorization configuration and cancels affected mount sessions automatically.
-
-## Tests
-
-For a complete disposable Linux/FUSE test, run:
-
-```sh
-make test-linux
-```
-
-This builds the worker image and tests the actual JuiceFS mount with local SQLite metadata and local object storage. It covers file creation, copying, renaming, append, hard links, symlinks, permissions, truncation, directory listing, removal, and the agent/cgroup boundaries below. This test container has no network access and loads no cloud credentials.
-
-Policy and validation tests run without Linux services:
-
-```sh
-go test -race ./...
-```
-
-Linux integration tests are opt-in. When enabled, unavailable isolation is a test failure. Each test launches two agents at the same time. The tests cover read/write grants, hidden directories, symlinks, and subprocesses. They also cover host network denial, namespace attempts, cgroup limits, cancellation, execution failures, and cleanup. They use ordinary directories by default. `SANDBOX_DATA_PARENT` can point to an existing JuiceFS mount to exercise the same boundary on FUSE.
-
-On a dedicated Linux worker with a delegated parent:
-
-```sh
-SANDBOX_INTEGRATION=1 \
-SANDBOX_CGROUP_PARENT=/sys/fs/cgroup/juicefs-agents \
-SANDBOX_DATA_PARENT=/srv/juicefs \
-go test -v ./pkg/sandbox
-```
-
-A disposable Docker VM can run the kernel boundary tests from macOS as well:
-
-```sh
-docker build -f deploy/Dockerfile.test -t anton-fs-test .
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -o /tmp/sandbox.test ./pkg/sandbox
-docker run --rm --privileged --cgroupns=host \
-  -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
-  -v /tmp/sandbox.test:/sandbox.test:ro \
-  -e SANDBOX_INTEGRATION=1 -e SANDBOX_CGROUP_PARENT=/sys/fs/cgroup \
-  anton-fs-test
-```
-
-Use `GOARCH=amd64` for an x86 Docker VM. The privileged test container can modify the VM's cgroups. Use a disposable VM, not a shared production worker. The test runtime contains only static BusyBox. The runner requires delegated permissions, rather than a privileged container.
-
-References: [Bubblewrap manual](https://github.com/containers/bubblewrap/blob/main/bwrap.xml), [cgroup v2](https://docs.kernel.org/admin-guide/cgroup-v2.html), and [gVisor security model](https://gvisor.dev/docs/architecture_guide/security/).
+References: [gVisor OCI](https://gvisor.dev/docs/user_guide/quick_start/oci/), [filesystem sharing and overlays](https://gvisor.dev/docs/user_guide/filesystem/), [installation](https://gvisor.dev/docs/user_guide/install/), [shared-mount no-replace implementation](https://github.com/google/gvisor/blob/release-20261123.1/pkg/sentry/fsimpl/gofer/filesystem.go), and [cgroup v2](https://docs.kernel.org/admin-guide/cgroup-v2.html).

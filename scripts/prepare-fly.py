@@ -59,7 +59,7 @@ def make_bundle(env, gateway, host_key):
         project["RuntimeRoot"] = "/srv/agent-runtime"
     cfg.update(Listen="0.0.0.0:2222", HostKeyFile="/run/anton-fs/host_key",
                WorkerExecutable="/usr/local/bin/anton-fs")
-    cfg["Runner"] = {"Executable": "/usr/bin/bwrap", "CgroupParent": "/sys/fs/cgroup/anton-fs-tasks"}
+    cfg["Runner"] = {"Type": "gvisor", "Executable": "/usr/local/bin/runsc", "CgroupParent": "/sys/fs/cgroup/anton-fs-tasks"}
     files = {"storage.secret": storage.encode(),
              "gateway.secret": (json.dumps(cfg, indent=2) + "\n").encode(),
              "host_key.secret": host_key}
