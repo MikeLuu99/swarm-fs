@@ -225,3 +225,11 @@ New `host init` deployments select gVisor. Existing private deployment configs a
 The gVisor shared-mount backend supports ordinary POSIX rename, including SSHFS, but rejects atomic no-replace rename (SFTP v3 `Rename`). Review application compatibility before changing the live worker.
 
 A failed `host up --cache` validates cache paths, budgets, and volume conflicts before saving the persistent-cache opt-in. Fix the reported configuration before retrying. A previously cache-disabled deployment keeps that setting after a failed opt-in, so an ordinary `host up` remains available. The command does not move existing cache or cloud data.
+
+## Agent and administrator mount views
+
+A mount exposes one authorized project through its SSH identity's role grants. A frontend identity therefore sees only its granted folders. Dashboard administrator sign-in and filesystem SSH identity are separate: opening the dashboard does not expand an existing mount's permissions.
+
+For an operator who needs to browse all project trees, explicitly provision a separate administrator SSH identity and an administrator-view project with approved subdirectory grants. This can include swarm workspaces and checkpoints. Grant individual data directories, never the JuiceFS volume root or internal controls, and keep credentials and object caches outside the view. A read-only administrator view permits inspection without expanding research-agent grants.
+
+Two mounted views can both be named `anton`; they point to the same backing filesystem and do not duplicate its data. A terminal or OpenCode session whose working directory is inside a mount can prevent a clean unmount. Leave that directory and close the session before unmounting. An independent administrator mount can remain available while the original view is busy.
