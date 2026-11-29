@@ -63,4 +63,44 @@ The explicit halt conditions are:
 
 Live board storage stays on the worker's local disk, even though agent checkpoints and project artifacts persist on JuiceFS. The Hello article's use of application SQLite files does not establish safe cross-host WAL operation for this board.
 
-See the [recorded development exercise](collaboration-validation.md) for the latest actual outcome, including its early halt.
+See the [recorded development exercise](collaboration-validation.md) for that three-agent exercise’s outcome, including its early halt.
+
+## OpenCode HY4 validation
+
+On November 28, 2026, OpenCode 1.19.5 used `opencode-go/hy4-flash-free` against the existing Neon/PostgreSQL and Cloudflare R2 development filesystem. A dedicated identity received read-only inputs, a writable workspace, and private persistent state. A private MCP adapter forwarded bounded file operations through authenticated SFTP; this is a development validation adapter, not a released SDK.
+
+The model wrote a greeting and `PROFILE.md`, `MEMORY.md`, and `checkpoint.json`. A fresh OpenCode session recovered the same task and nonce from those files, verified its artifact, and recorded `DONE` with `resume_count: 1` while preserving the original deadline. The controller verified denied creation in the read-only input directory, denied access to an existing ungranted sentinel, and unchanged input contents. The run used 16 of 24 allowed agent filesystem tool calls and stopped within its single five-minute deadline. No follow-on tasks were generated.
+
+The working provider used the existing normal OpenCode profile. A stripped-down `--pure` profile did not reproduce that authentication. Check an actual model request using the intended provider and profile before concluding that saved credentials need replacement. OpenCode's [V1 permissions](https://opencode.ai/v1/docs/permissions/) configuration was used to deny host shell/file tools and allow only the filesystem adapter's tools.
+
+OpenCode remained trusted host-side orchestration. The running gateway's existing Bubblewrap/cgroup v2 workers enforced the filesystem view; the model process itself was not moved into an OS sandbox. The test retained its project files and private state without restarting the gateway or interrupting the existing Mac mount.
+
+## Four-agent OULAD research exercise
+
+A subsequent development exercise used four concurrent `opencode-go/hy4-flash-free` identities to research an R analysis of the public Open University Learning Analytics Dataset. Their separate lanes covered data quality, group comparisons and confidence intervals, regression, and nonparametric sensitivity checks. Each identity had read-only common inputs and peer views, its own writable approach folder, and private persistent state. The project board recorded authenticated approach and completion messages.
+
+All four identities reached `DONE`, saved their R implementations, result files, notes and checkpoints on the Neon/R2 development filesystem, and stopped. The controller independently recomputed the numerical results and retained all four alternatives with the final R Markdown submission. No follow-on task was generated. The final submission is a three-page report with one research question, confidence intervals, continuous-outcome linear regression, categorical analysis and a rank-based check. The source bundle preserves the longer report and all four alternative approaches. The shared hard deadline was 20 minutes, with 20 model steps, 40 tool calls and four bounded R invocations per role; completion stopped each role earlier.
+
+The R jobs ran in separate offline Linux containers with explicit CPU, memory, PID and runtime limits. They received only prepared public data read-only and their own writable R workspace. Model orchestration remained a trusted host process with only the scoped MCP tools enabled. The running gateway continued enforcing filesystem views through its existing Bubblewrap/cgroup v2 workers. This private validation harness is not a released R execution API or a claim that the OpenCode process runs inside gVisor.
+
+## Collaborative higher-education exercise
+
+A second four-agent HY4 Free exercise uses UCI's [Higher Education Students Performance Evaluation](https://archive.ics.uci.edu/dataset/856/higher+education+students+performance+evaluation) dataset. It adds explicit collaboration rounds to the private research harness:
+
+```mermaid
+flowchart LR
+    E[Four independent explorations] --> B[Controller barrier]
+    B --> P[Read peers and reproduce a claim]
+    P --> V[Vote and fix the common question]
+    V --> R[Respond to reviews and revise]
+    R --> H[Save state, post DONE and halt]
+    H --> C[Independent R checks and concise PDF]
+```
+
+Each role reads at least two peers' artifacts. A review names the claim checked, observed values and a correction or justified approval; the final response records how the author handled it. A controller barrier starts the next round after all current processes stop, so agents do not poll for each other. The same OpenCode session resumes alongside each identity's private DFS checkpoint and memory. Shared inputs and peer artifacts remain read-only.
+
+The question is selected by a recorded vote for interpretation and sample support, with deterministic tie-breaking. All explored questions, failed R attempts, corrections, reviews and alternative analyses are retained. Ordinal grade codes are not presented as exact marks; the required linear regression is labeled as an approximate score analysis, with rank-based sensitivity checks.
+
+The original deadline is 25 minutes, with 60 tool calls and eight bounded R attempts per identity across all rounds, and 14 model steps per round. Failed attempts consume the budget; a role that exhausts its R allowance can request a calculation from peers and attribute their verified results. Round timeouts preserve work for the next round without resetting the total limits. Final completion saves artifacts and state, posts `DONE` and stops; the controller also terminates unfinished processes and task containers at the deadline. This remains a private development harness, not a released multi-agent orchestration command.
+
+The final coursework handoff contains only a self-contained `.R` file with knitr spin / R Markdown comments and a two-page PDF. Data are embedded in the script; rendering intermediates stay in a temporary directory, and the exploratory research artifacts are archived separately.
