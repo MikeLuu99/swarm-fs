@@ -47,7 +47,7 @@ The API uses the same gateway configuration decoder as the SSH server. It valida
 
 For the default local deployment, the dashboard then confirms delivery to the running Compose gateway. The trusted runtime prepares new grant mount targets. The response distinguishes:
 
-- **Saved and delivered:** The worker has the policy. The gateway revokes existing sessions affected by changes to keys, membership, or grants within its two-second polling interval. New authentication reads the new policy.
+- **Saved and delivered:** The worker has the policy. The gateway revokes existing sessions affected by changes to keys, membership, or grants within its two-second polling interval. New authentication reads the new policy. Current CLI mounts reconnect with fresh authorization on the same local mount. Linux reconnects with current grants; updated macOS FSKit clients switch their managed view automatically. Reopen files and re-enter working directories after a change. Revoked credentials cannot reconnect. Applications must reopen old handles and check interrupted I/O errors.
 - **Saved locally:** The worker is stopped, Docker cannot be reached, or delivery failed. The UI explicitly reports that enforcement has not been confirmed. Start or recreate the local worker before you rely on the change.
 
 The saved-policy banner keeps a failed-delivery warning visible after a page reload. **Deliver saved policy** retries delivery after review, without requiring another edit. On dashboard restart, the dashboard marks delivery as unverified. It does not assume the saved policy matches the running worker.

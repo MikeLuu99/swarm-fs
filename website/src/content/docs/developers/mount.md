@@ -95,7 +95,7 @@ Ctrl-C in the foreground command also attempts a clean unmount. The client repor
 
 ## Expected access
 
-The mountpoint must be an empty real directory. The export strips `/project`. `/project/frontend` becomes `frontend/` under the mount. The export includes only project grants. Runtime files, `/memory`, `/inputs`, `/work`, and `/output` are absent.
+At startup, the mountpoint must be an empty real directory. FSKit replaces it with a managed symlink while the CLI runs and restores it on shutdown. The export strips `/project`. `/project/frontend` becomes `frontend/` under the mount. The export includes only project grants. Runtime files, `/memory`, `/inputs`, `/work`, and `/output` are absent.
 
 **The mounted root is read-only.** Create files and directories inside a writable grant, such as `frontend/`. The export hides a denied directory. Mounting does not expand the permissions that the admin assigned.
 

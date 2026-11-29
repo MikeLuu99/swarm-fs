@@ -43,6 +43,20 @@ cd ~
 /absolute/path/to/swarm-fs/bin/swarm-fs unmount "$HOME/acme"
 ```
 
+## Permission changes without remounting
+
+Use the current CLI and gateway together. For a local Docker host, rebuild the
+CLI with `make build`, then upgrade the worker with `bin/swarm-fs host up`.
+
+The public project path becomes a managed symlink to a revision-specific view
+inside one hidden FSKit mount. On authorization changes, the CLI authenticates
+again and switches that path to a fresh view. Revoked access leaves the path
+unavailable. The FUSE volume stays mounted. Reopen files and re-enter the normal
+project path after changes; existing working directories retain the old view.
+Use `swarm-fs unmount PROJECT_PATH` to stop it, even while access is revoked.
+See [managed FSKit views](/swarm-fs/developers/troubleshooting/#macos-fskit-managed-authorization-views)
+for lifecycle, cache limits, and native test coverage.
+
 ## Troubleshooting
 
 | Symptom | What to check |

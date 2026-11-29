@@ -56,6 +56,13 @@ type User struct {
 	Projects   map[string][]string
 }
 
+// AccessView describes this authenticated connection's effective policy. The
+// digest is a cache namespace, not a credential or a source of additional grants.
+type AccessView struct {
+	Version  int
+	Revision string
+}
+
 type access struct {
 	user, project string
 	policy        sandbox.Policy

@@ -43,6 +43,7 @@ type gatewayFixture struct {
 	dir, configFile, address, aliceKeyFile string
 	config                                 gateway.Config
 	host, alice, bob                       ssh.Signer
+	pollInterval                           time.Duration
 }
 
 func newGatewayFixture(t *testing.T) *gatewayFixture {
@@ -122,9 +123,13 @@ func (f *gatewayFixture) start(t *testing.T) {
 	}
 	f.address = listener.Addr().String()
 	ctx, cancel := context.WithCancel(context.Background())
+	interval := f.pollInterval
+	if interval == 0 {
+		interval = 20 * time.Millisecond
+	}
 	done := make(chan error, 1)
 	go func() {
-		done <- (gateway.Server{ConfigFile: f.configFile, PollInterval: 20 * time.Millisecond}).Serve(ctx, listener)
+		done <- (gateway.Server{ConfigFile: f.configFile, PollInterval: interval}).Serve(ctx, listener)
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -329,7 +334,13 @@ func TestMountClientBackendSelection(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		err := mountclient.Mount(ctx, profile, "acme", t.TempDir(), backend, io.Discard, io.Discard)
 		cancel()
-		if err != nil {
+		if backend == "fskit" {
+			// The fake records arguments and exits without mounting. Managed
+			// views must reject that instead of publishing a local directory.
+			if err == nil || !strings.Contains(err.Error(), "SSHFS stopped") {
+				t.Fatalf("fake FSKit mount was not rejected: %v", err)
+			}
+		} else if err != nil {
 			t.Fatal(err)
 		}
 		data, err := os.ReadFile(record)
@@ -337,11 +348,19 @@ func TestMountClientBackendSelection(t *testing.T) {
 			t.Fatal(err)
 		}
 		args := string(data)
+		for _, option := range []string{"reconnect", "direct_io", "no_readahead", "cache=no", "attr_timeout=0", "entry_timeout=0", "negative_timeout=0", "sshfs_sync"} {
+			if !strings.Contains(args, "\n"+option+"\n") {
+				t.Fatalf("mount lacks authorization refresh/freshness option %s: %s", option, args)
+			}
+		}
 		if strings.Contains(args, "backend=fskit\n") != (backend == "fskit") || !strings.Contains(args, "alice+acme@anton-fs:/\n") {
 			t.Fatalf("wrong SSHFS arguments for backend %q: %s", backend, args)
 		}
 		if strings.Contains(args, "volname=anton\n") != (runtime.GOOS == "darwin") {
 			t.Fatalf("incorrect volume label for %s: %s", runtime.GOOS, args)
+		}
+		if strings.Contains(args, "sftp_server=sftp-views\n") != (backend == "fskit") {
+			t.Fatalf("incorrect versioned-view subsystem: %s", args)
 		}
 	}
 	if runtime.GOOS == "darwin" {
@@ -390,5 +409,75 @@ func TestGatewayConfigurationRejectsInvalidAccess(t *testing.T) {
 				t.Fatal("invalid access configuration accepted")
 			}
 		})
+	}
+}
+
+// The watch is independent of SFTP activity, so client-side caches cannot keep
+// a managed view published after the server observes a policy change.
+func TestAccessWatchRevisionAndRevocation(t *testing.T) {
+	f := newGatewayFixture(t)
+	f.start(t)
+	open := func() (*ssh.Client, *ssh.Session, gateway.AccessView) {
+		t.Helper()
+		client, err := f.dial("alice+acme", f.alice)
+		if err != nil {
+			t.Fatal(err)
+		}
+		session, err := client.NewSession()
+		if err != nil {
+			_ = client.Close()
+			t.Fatal(err)
+		}
+		output, err := session.StdoutPipe()
+		if err != nil {
+			_ = client.Close()
+			t.Fatal(err)
+		}
+		if err := session.Start("watch-access"); err != nil {
+			_ = client.Close()
+			t.Fatal(err)
+		}
+		var view gateway.AccessView
+		if err := json.NewDecoder(output).Decode(&view); err != nil {
+			_ = client.Close()
+			t.Fatal(err)
+		}
+		if view.Version != 1 || len(view.Revision) != 64 {
+			t.Fatalf("invalid watch frame: %+v", view)
+		}
+		return client, session, view
+	}
+	client, session, before := open()
+	defer func() { _ = client.Close() }()
+	done := make(chan error, 1)
+	go func() { done <- session.Wait() }()
+	f.config.Projects["acme"].Roles["frontend"][0].Writable = false
+	f.save(t)
+	select {
+	case err := <-done:
+		t.Logf("watch ended after policy change: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("idle access watch survived a policy change")
+	}
+	next, nextSession, after := open()
+	defer func() { _ = next.Close() }()
+	if before.Revision == after.Revision {
+		t.Fatal("role change did not change the watch revision")
+	}
+	done = make(chan error, 1)
+	go func() { done <- nextSession.Wait() }()
+	user := f.config.Users["alice"]
+	user.Projects = nil
+	f.config.Users["alice"] = user
+	f.save(t)
+	select {
+	case err := <-done:
+		t.Logf("watch ended after membership revocation: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("access watch survived membership revocation")
+	}
+	if revoked, err := f.dial("alice+acme", f.alice); err == nil {
+		_ = revoked.Close()
+		t.Fatal("revoked membership opened a new watch connection")
 	}
 }

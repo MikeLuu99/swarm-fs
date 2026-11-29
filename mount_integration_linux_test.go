@@ -17,6 +17,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -26,10 +27,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/MikeLuu99/swarm-fs/internal/gateway"
 	"github.com/MikeLuu99/swarm-fs/internal/mountclient"
 	"github.com/MikeLuu99/swarm-fs/pkg/sandbox"
 
@@ -226,7 +229,63 @@ func testMountGatewayIntegration(t *testing.T, backend string) {
 	}
 
 	profile := mountclient.Profile{Server: f.address, User: "alice", IdentityFile: f.aliceKeyFile, HostKey: string(ssh.MarshalAuthorizedKey(f.host.PublicKey()))}
-	for _, stop := range []string{"unmount", "cancel"} {
+	t.Run("versioned-sftp", func(t *testing.T) {
+		watch, err := f.dial("alice+acme", f.alice)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = watch.Close() }()
+		status, err := watch.NewSession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		output, err := status.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := status.Start("watch-access"); err != nil {
+			t.Fatal(err)
+		}
+		var view gateway.AccessView
+		if err := json.NewDecoder(output).Decode(&view); err != nil {
+			t.Fatal(err)
+		}
+		client, err := f.dial("alice+acme", f.alice)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = client.Close() }()
+		session, err := client.NewSession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		input, err := session.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := session.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := session.RequestSubsystem("sftp-views"); err != nil {
+			t.Fatal(err)
+		}
+		fs, err := sftp.NewClientPipe(data, input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = fs.Close() }()
+		alias := "/v-" + view.Revision + "-" + strings.Repeat("a", 32)
+		if err := write(fs, alias+"/frontend/versioned", "scoped"); err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{"/frontend/source", alias + "/backend/secret", "/v-" + strings.Repeat("0", 64) + "-" + strings.Repeat("a", 32) + "/frontend/source"} {
+			if _, err := fs.Stat(path); err == nil {
+				t.Fatalf("versioned worker exposed unauthorized path: %s", path)
+			}
+		}
+	})
+	for _, stop := range []string{"unmount", "cancel", "authorization"} {
 		t.Run("sshfs-"+stop, func(t *testing.T) {
 			mountpoint := filepath.Join(f.dir, "mount-"+stop)
 			stderr, err := os.CreateTemp(f.dir, "sshfs-log-")
@@ -300,6 +359,9 @@ func testMountGatewayIntegration(t *testing.T, backend string) {
 					}
 				}
 			}
+			if stop == "authorization" {
+				testMountedAuthorizationChanges(t, f, mountpoint)
+			}
 			if stop == "unmount" {
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				defer cancel()
@@ -321,6 +383,14 @@ func testMountGatewayIntegration(t *testing.T, backend string) {
 			}
 		})
 	}
+	// Policy changes also revoke these direct SFTP clients. Establish fresh
+	// sessions for the remaining protocol revocation and latency checks.
+	alice, front = connect("alice", f.alice)
+	defer func() { _ = alice.Close() }()
+	defer func() { _ = front.Close() }()
+	bob, back = connect("bob", f.bob)
+	defer func() { _ = bob.Close() }()
+	defer func() { _ = back.Close() }()
 
 	if os.Getenv("SWARM_BENCHMARK_DIR") != "" {
 		t.Run("latency", func(t *testing.T) { measureSandboxLatency(t, f, backend, front) })
@@ -366,6 +436,161 @@ func testMountGatewayIntegration(t *testing.T, backend string) {
 			t.Fatal("session cgroups were not reclaimed")
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// Every transition uses the same SSHFS process and mountpoint. Reopening a file
+// is allowed; recreating the mount to pick up a new policy is the regression.
+func testMountedAuthorizationChanges(t *testing.T, f *gatewayFixture, mountpoint string) {
+	t.Helper()
+	frontend := filepath.Join(mountpoint, "frontend/source")
+	backend := filepath.Join(mountpoint, "backend/secret")
+	original := f.config.Users["alice"]
+	grant := f.config.Projects["acme"].Roles["frontend"][0]
+	t.Cleanup(func() {
+		f.config.Users["alice"] = original
+		f.config.Projects["acme"].Roles["frontend"][0] = grant
+		f.save(t)
+	})
+	wait := func(label string, check func() bool) {
+		t.Helper()
+		start := time.Now()
+		for !check() {
+			if time.Since(start) > 15*time.Second {
+				t.Fatalf("authorization did not refresh on the existing mount: %s", label)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Logf("same-mount authorization %s: %s", label, time.Since(start).Round(time.Millisecond))
+	}
+	readable := func(name, want string) bool {
+		data, err := os.ReadFile(name)
+		return err == nil && string(data) == want
+	}
+	listing := func(wantBackend bool) bool {
+		entries, err := os.ReadDir(mountpoint)
+		if err != nil {
+			return false
+		}
+		found := false
+		for _, entry := range entries {
+			found = found || entry.Name() == "backend"
+		}
+		return found == wantBackend
+	}
+	if !listing(false) {
+		t.Fatal("initial frontend-only listing is incorrect")
+	}
+	checkWriter := mountedHandleProbe(t, frontend, `exec 3<> "$1"; printf frontend >&3`, `printf forbidden >&3`)
+	// Change an existing role grant without changing the identity's membership.
+	f.config.Projects["acme"].Roles["frontend"][0].Writable = false
+	f.save(t)
+	wait("writable to read-only", func() bool {
+		file, err := os.OpenFile(frontend, os.O_WRONLY, 0)
+		if err == nil {
+			_ = file.Close()
+			return false
+		}
+		// A transient disconnect alone must not satisfy the read-only check.
+		return readable(frontend, "frontend")
+	})
+	checkWriter()
+	// A membership change grants backend and retains frontend read-only.
+	u := original
+	u.Projects = map[string][]string{"acme": {"backend"}}
+	f.config.Users["alice"] = u
+	f.save(t)
+	wait("directory grant added", func() bool { return listing(true) && readable(backend, "backend") })
+	checkReader := mountedHandleProbe(t, backend, `exec 3< "$1"; IFS= read -r -n 1 byte <&3`, `IFS= read -r -n 1 byte <&3`)
+	// Restore frontend membership, dropping backend on this same mount.
+	f.config.Users["alice"] = original
+	f.save(t)
+	wait("directory grant removed", func() bool {
+		_, err := os.ReadFile(backend)
+		return err != nil && listing(false) && readable(frontend, "frontend")
+	})
+	checkReader()
+	// Removing project membership or the approved key must also deny reconnects.
+	for _, change := range []string{"membership", "key"} {
+		u := original
+		if change == "membership" {
+			u.Projects = nil
+		} else {
+			u.PublicKeys = []string{string(ssh.MarshalAuthorizedKey(f.bob.PublicKey()))}
+		}
+		f.config.Users["alice"] = u
+		f.save(t)
+		wait(change+" revoked", func() bool {
+			_, err := os.ReadFile(frontend)
+			return err != nil
+		})
+		// Repeat a new open: a reconnect must not reuse the previous authorization.
+		if data, err := os.ReadFile(frontend); err == nil {
+			t.Fatalf("revoked %s still read data: %q", change, data)
+		}
+		f.config.Users["alice"] = original
+		f.save(t)
+		wait(change+" restored", func() bool { return readable(frontend, "frontend") })
+	}
+	f.config.Projects["acme"].Roles["frontend"][0] = grant
+	f.save(t)
+	wait("read-only to writable", func() bool {
+		file, err := os.OpenFile(frontend, os.O_WRONLY, 0)
+		if err != nil {
+			return false
+		}
+		return file.Close() == nil
+	})
+}
+
+// Keep mount handles in a separate client process. The gateway shares this test
+// process; inheriting a FUSE descriptor into a new sandbox would flush it during
+// exec while SSHFS is waiting for that sandbox to reconnect, deadlocking the test.
+func mountedHandleProbe(t *testing.T, name, open, operation string) func() {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	script := open + ` || exit 1
+printf 'ready\n'
+IFS= read -r command || exit 1
+if ` + operation + `; then printf 'allowed\n'; else printf 'denied\n'; fi`
+	cmd := exec.CommandContext(ctx, "bash", "-c", script, "--", name)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	waited := false
+	t.Cleanup(func() {
+		cancel()
+		_ = stdin.Close()
+		if !waited {
+			_ = cmd.Wait()
+		}
+	})
+	reader := bufio.NewReader(stdout)
+	if ready, err := reader.ReadString('\n'); err != nil || ready != "ready\n" {
+		t.Fatalf("open handle probe: %q %v", ready, err)
+	}
+	return func() {
+		t.Helper()
+		if _, err := io.WriteString(stdin, "check\n"); err != nil {
+			t.Fatal(err)
+		}
+		result, readErr := reader.ReadString('\n')
+		err := cmd.Wait()
+		waited = true
+		if readErr != nil || err != nil || result != "denied\n" {
+			t.Fatalf("old mount handle usable after revocation: result=%q read=%v process=%v", result, readErr, err)
+		}
 	}
 }
 

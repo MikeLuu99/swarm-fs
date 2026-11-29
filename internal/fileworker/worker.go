@@ -41,12 +41,28 @@ type stream struct {
 
 func (stream) Close() error { return nil }
 
-type filesystem struct{ roots map[string]*os.Root }
+type filesystem struct {
+	roots    map[string]*os.Root
+	revision string
+}
 
 // Serve exports only the selected relative grants below root. Each os.Root
 // confines symlinks to a single grant; namespace mounts enforce write access.
 func Serve(root string, grants []string, in io.Reader, out io.Writer) error {
-	fs := &filesystem{roots: make(map[string]*os.Root)}
+	return serve(root, grants, "", in, out)
+}
+
+// ServeView exports grants only below revision-bound, client-unique aliases.
+// The revision comes from the trusted gateway, never from a filesystem request.
+func ServeView(root string, grants []string, revision string, in io.Reader, out io.Writer) error {
+	if !lowerHex(revision, 64) {
+		return os.ErrInvalid
+	}
+	return serve(root, grants, revision, in, out)
+}
+
+func serve(root string, grants []string, revision string, in io.Reader, out io.Writer) error {
+	fs := &filesystem{roots: make(map[string]*os.Root), revision: revision}
 	defer func() {
 		for _, r := range fs.roots {
 			_ = r.Close()
@@ -101,7 +117,7 @@ func local(name string) (string, error) {
 }
 
 func (fs *filesystem) resolve(name string) (*os.Root, string, error) {
-	name, err := local(name)
+	name, err := fs.local(name)
 	if err != nil {
 		return nil, "", err
 	}
@@ -121,7 +137,7 @@ func (fs *filesystem) resolve(name string) (*os.Root, string, error) {
 }
 
 func (fs *filesystem) virtual(name string) []os.FileInfo {
-	name, err := local(name)
+	name, err := fs.local(name)
 	if err != nil {
 		return nil
 	}
@@ -302,6 +318,14 @@ func (fs *filesystem) Filecmd(r *sftp.Request) error {
 func (fs *filesystem) PosixRename(r *sftp.Request) error { return fs.Filecmd(r) }
 
 func (fs *filesystem) Filelist(r *sftp.Request) (sftp.ListerAt, error) {
+	// SSHFS mounts the transport root, but grants are reachable only through
+	// a matching view alias. Do not expose an unversioned fallback namespace.
+	if clean, err := local(r.Filepath); fs.revision != "" && err == nil && clean == "." {
+		if r.Method == "List" {
+			return entries{}, nil
+		}
+		return entries{directory{"."}}, nil
+	}
 	root, name, err := fs.resolve(r.Filepath)
 	if err != nil {
 		if children := fs.virtual(r.Filepath); len(children) != 0 {
@@ -357,6 +381,9 @@ func (fs *filesystem) RealPath(p string) (string, error) {
 	name, err := local(p)
 	if err != nil {
 		return "", err
+	}
+	if fs.revision != "" && name == "." {
+		return "/", nil
 	}
 	if _, _, err := fs.resolve(p); err != nil && len(fs.virtual(p)) == 0 {
 		return "", err
