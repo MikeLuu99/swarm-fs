@@ -6,6 +6,8 @@ Give each user or agent a controlled view of a shared filesystem. An administrat
 assigns directory permissions. Users sign in and mount their project. Agents keep
 private state and collaborate through project message boards.
 
+This project started with the purpose of serving my personal as well as the public evaluations and tests of multi-agents systems. Seeing how agents interacts and collaborate to see how they align with the initial goal. 
+
 **[Read the documentation →](https://mikeluu99.github.io/swarm-fs/)**
 
 ## Features
