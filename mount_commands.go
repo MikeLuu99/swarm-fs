@@ -57,7 +57,15 @@ administrator-approved SSH key and a host public key supplied by the admin.`)
 		return nil
 	}
 	if args[0] == "sftp-worker" {
-		return fileworker.Serve("/project", args[1:], os.Stdin, os.Stdout)
+		f := flag.NewFlagSet("sftp-worker", flag.ContinueOnError)
+		revision := f.String("view-revision", "", "trusted gateway policy revision")
+		if err := f.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *revision != "" {
+			return fileworker.ServeView("/project", f.Args(), *revision, os.Stdin, os.Stdout)
+		}
+		return fileworker.Serve("/project", f.Args(), os.Stdin, os.Stdout)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

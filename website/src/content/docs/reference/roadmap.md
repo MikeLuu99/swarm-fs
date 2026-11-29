@@ -21,7 +21,8 @@ swarm-fs will provide **four ways to connect to the same RBAC filesystem**. This
 - [x] Local host CLI lifecycle, dependency checks, and pinned local login.
 - [x] Linux boundary tests and macOS FSKit file-operation checks.
 - [ ] Packaged client releases and simplified installation/onboarding.
-- [ ] Improved session expiry/reconnect UX while preserving revocation.
+- [x] Reconnect using fresh authorization; Linux same-mount grants and revocation tests.
+- [x] Managed FSKit authorization views: revision-bound namespaces, atomic path handoff, and native grant/revocation tests without replacing the FUSE volume.
 
 ## Milestone 1.1: Caching and performance — in progress
 

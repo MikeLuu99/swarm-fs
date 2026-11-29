@@ -227,14 +227,24 @@ func Board(ctx context.Context, p Profile, project string, request board.Request
 
 func mountArgs(p Profile, project, config, mountpoint, backend string) []string {
 	args := []string{"-f", "-F", config,
+		// The gateway revokes the entire worker when authorization changes.
+		// Reconnect authenticates again and constructs a new restricted view
+		// while preserving the local mount. SSHFS invalidates old remote handles.
+		"-o", "reconnect",
 		"-o", "idmap=user",
 		"-o", "cache=no", "-o", "attr_timeout=0", "-o", "entry_timeout=0", "-o", "negative_timeout=0",
+		// Metadata timeouts alone do not disable kernel data caching or SSHFS
+		// readahead. Those can satisfy I/O on a handle whose grant was revoked.
+		"-o", "direct_io", "-o", "no_readahead",
 		"-o", "sshfs_sync"}
 	if runtime.GOOS == "darwin" {
 		args = append(args, "-o", "volname=anton")
 	}
 	if backend != "" {
 		args = append(args, "-o", "backend="+backend)
+	}
+	if backend == "fskit" {
+		args = append(args, "-o", "sftp_server=sftp-views", "-o", "nobrowse")
 	}
 	return append(args, p.User+"+"+project+"@anton-fs:/", mountpoint)
 }
@@ -275,8 +285,8 @@ func CheckDependencies(ctx context.Context, backend string) error {
 	return nil
 }
 
-// Mount stays in the foreground until unmounted or interrupted. Cached/offline
-// writes and automatic reconnects are deliberately not enabled.
+// Mount stays in the foreground until unmounted or interrupted. Reconnects use
+// fresh gateway authorization; old handles and interrupted I/O are not replayed.
 func Mount(ctx context.Context, p Profile, project, mountpoint, backend string, stdout, stderr io.Writer) error {
 	if err := CheckDependencies(ctx, backend); err != nil {
 		return err
@@ -323,6 +333,9 @@ func Mount(ctx context.Context, p Profile, project, mountpoint, backend string, 
 		return err
 	}
 	defer cleanup()
+	if backend == "fskit" {
+		return mountViews(ctx, p, project, mountpoint, config, stdout, stderr)
+	}
 	cmd := exec.CommandContext(ctx, "sshfs", mountArgs(p, project, config, mountpoint, backend)...)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	cmd.Cancel = func() error {
@@ -341,6 +354,11 @@ func Unmount(ctx context.Context, mountpoint string, stderr io.Writer) error {
 	p, err := filepath.Abs(mountpoint)
 	if err != nil || p == string(filepath.Separator) {
 		return fmt.Errorf("invalid mountpoint")
+	}
+	if physical, managed, err := managedMountpoint(p); err != nil {
+		return err
+	} else if managed {
+		p = physical
 	}
 	var cmd *exec.Cmd
 	switch runtime.GOOS {

@@ -22,7 +22,8 @@ This is a proposed milestone order, not a dated delivery commitment.
 - [x] Verify Linux boundaries automatically and macOS FSKit file operations
   against the configured remote volume.
 - [ ] Publish packaged client releases and simplify installation/onboarding.
-- [ ] Improve session expiry/reconnect UX while preserving revocation behavior.
+- [x] Reconnect CLI mounts using fresh authorization; verify Linux same-mount grants, revocation, and old handles.
+- [x] Refresh macOS FSKit authorization through revision-bound namespaces and an atomic public-path handoff; validate cached missing paths, grants, revocation/restoration, and one persistent transport. Existing handles/working directories must be reopened.
 
 ## Milestone 1.1: Caching and performance — in progress
 

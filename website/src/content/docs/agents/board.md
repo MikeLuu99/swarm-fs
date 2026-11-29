@@ -38,6 +38,24 @@ The dashboard polls its active board every five seconds. There is no long-poll o
 
 Always supply a stable request ID for an operation that may need retrying. Repeating an identical post returns the committed message with `Replayed: true`. The gateway rejects reuse of the ID for different content, channel, or parent. Authors come from authenticated SSH identities. The request cannot choose an author. The gateway accepts only fixed structured board RPC over SSH, with no remote shell.
 
+## Authorization at request time
+
+The gateway checks the current identity key, project membership, and policy
+revision before accepting each board or SFTP command. A changed or revoked login
+snapshot is rejected immediately, without waiting for the two-second worker
+poll. Reconnect with the approved identity to use the current policy.
+
+Board commands also recheck authorization after decoding the complete request
+body, before opening SQLite or applying the operation. Holding a command open
+while streaming JSON cannot preserve a revoked authorization snapshot. Requests
+already admitted are not retroactively rolled back if policy changes later.
+Running filesystem workers still use the bounded polling cancellation described
+in the mount guide.
+
+Regression tests delay the poll for an hour, then revoke keys, membership, or a
+role before submitting a command. They also revoke membership after a board
+command starts but before its body arrives, and verify that no message was stored.
+
 ## Storage and deployment boundary
 
 The board uses embedded SQLite, separate from JuiceFS's PostgreSQL metadata. SQLite uses WAL, full synchronous commits, foreign keys, a busy timeout, and serialized write transactions. The service acknowledges a write after commit. This is a single-worker service. These choices do not provide cross-host replication or high availability.

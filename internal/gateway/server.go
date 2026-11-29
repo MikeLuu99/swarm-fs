@@ -164,11 +164,13 @@ func (s Server) connection(parent context.Context, raw net.Conn, signer ssh.Sign
 			case <-ticker.C:
 				current, err := s.readConfig()
 				if err != nil {
+					s.Log.Printf("mount policy unavailable user=%s project=%s; revoking session", a.user, a.project)
 					cancel()
 					return
 				}
 				next, err := current.authorize(conn.User(), key)
 				if err != nil || next.revision != a.revision {
+					s.Log.Printf("mount authorization changed user=%s project=%s; revoking session", a.user, a.project)
 					cancel()
 					return
 				}
@@ -194,13 +196,31 @@ func (s Server) connection(parent context.Context, raw net.Conn, signer ssh.Sign
 		go func() {
 			defer sessions.Done()
 			defer func() { _ = ch.Close() }()
-			s.session(ctx, cfg, a, ch, reqs)
+			s.session(ctx, a, key, ch, reqs)
 		}()
 	}
 	cancel()
 }
 
-func (s Server) session(ctx context.Context, cfg *Config, a access, ch ssh.Channel, requests <-chan *ssh.Request) {
+// sessionConfig rejects requests admitted under an obsolete login snapshot.
+// Polling still cancels running workers, but must not authorize new operations.
+func (s Server) sessionConfig(a access, key ssh.PublicKey) (*Config, error) {
+	cfg, err := s.readConfig()
+	if err != nil {
+		return nil, os.ErrPermission
+	}
+	login := a.user
+	if a.project != "" {
+		login += "+" + a.project
+	}
+	current, err := cfg.authorize(login, key)
+	if err != nil || current.revision != a.revision {
+		return nil, os.ErrPermission
+	}
+	return cfg, nil
+}
+
+func (s Server) session(ctx context.Context, a access, key ssh.PublicKey, ch ssh.Channel, requests <-chan *ssh.Request) {
 	for req := range requests {
 		var payload struct{ Value string }
 		if err := ssh.Unmarshal(req.Payload, &payload); err != nil {
@@ -209,7 +229,23 @@ func (s Server) session(ctx context.Context, cfg *Config, a access, ch ssh.Chann
 			}
 			continue
 		}
+		cfg, err := s.sessionConfig(a, key)
+		if err != nil || ctx.Err() != nil {
+			_ = req.Reply(false, nil)
+			return
+		}
 		switch {
+		case req.Type == "exec" && payload.Value == "watch-access" && a.project != "":
+			if err := req.Reply(true, nil); err != nil {
+				return
+			}
+			if err := json.NewEncoder(ch).Encode(AccessView{Version: 1, Revision: fmt.Sprintf("%x", a.revision)}); err != nil {
+				return
+			}
+			// The existing policy watcher closes this connection on change,
+			// revocation, invalid configuration, expiry, or server shutdown.
+			<-ctx.Done()
+			return
 		case req.Type == "exec" && payload.Value == "board" && a.project != "":
 			if err := req.Reply(true, nil); err != nil {
 				return
@@ -226,6 +262,13 @@ func (s Server) session(ctx context.Context, cfg *Config, a access, ch ssh.Chann
 			} else if err = board.Decode(ch, &request); err != nil {
 				response.Error = "Invalid bounded board request."
 			} else {
+				// A client can hold a command open while streaming its body.
+				// Recheck after decoding, before opening SQLite or applying it.
+				cfg, authErr := s.sessionConfig(a, key)
+				if authErr != nil || ctx.Err() != nil {
+					sendExit(ch, os.ErrPermission)
+					return
+				}
 				var store *board.Store
 				store, err = board.Open(ctx, *cfg.Board)
 				if err != nil {
@@ -256,8 +299,13 @@ func (s Server) session(ctx context.Context, cfg *Config, a access, ch ssh.Chann
 			err := json.NewEncoder(ch).Encode(projects)
 			sendExit(ch, err)
 			return
-		case req.Type == "subsystem" && payload.Value == "sftp" && a.project != "":
+		case req.Type == "subsystem" && (payload.Value == "sftp" || payload.Value == "sftp-views") && a.project != "":
 			command := []string{cfg.WorkerExecutable, "sftp-worker"}
+			if payload.Value == "sftp-views" {
+				command = append(command, "--view-revision", fmt.Sprintf("%x", a.revision))
+			}
+			command = append(command, "--")
+			grantStart := len(command)
 			for _, role := range a.policy.Agents[a.user] {
 				for _, grant := range a.policy.Roles[role] {
 					if grant.Target == "/project" {
@@ -272,8 +320,8 @@ func (s Server) session(ctx context.Context, cfg *Config, a access, ch ssh.Chann
 			}
 			// Policies can repeat an identical grant through multiple roles.
 			seen := map[string]bool{}
-			unique := command[:2]
-			for _, grant := range command[2:] {
+			unique := command[:grantStart]
+			for _, grant := range command[grantStart:] {
 				if !seen[grant] {
 					unique = append(unique, grant)
 					seen[grant] = true

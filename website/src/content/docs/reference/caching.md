@@ -109,9 +109,19 @@ blocks through its worker-side cache.
   settings above, preserving `--no-internal` and disabled writeback.
 - New generated deployments persist the cache through container recreation;
   older deployments opt in with `host up --cache`.
-- SSHFS uses `cache=no`, zero attribute/entry/negative-entry timeouts, and
-  synchronous writes. This does not disable the worker's JuiceFS cache or all
-  kernel/application caching.
+- SSHFS uses `cache=no`, zero attribute/entry/negative-entry timeouts,
+  `direct_io`, `no_readahead`, and synchronous writes. Client file-data caching
+  is requested disabled so handles reach current authorization. Linux tests
+  verify this behavior. macOS FSKit uses a fresh revision-bound namespace and
+  atomically switches the public path after authorization changes; see
+  [managed FSKit views](/swarm-fs/developers/troubleshooting/#macos-fskit-managed-authorization-views).
+  Cache controls alone do not provide FSKit coherence, and open handles retain
+  their prior view.
+  Direct I/O costs network round trips and can limit memory-mapped I/O. It does not
+  disable the worker's JuiceFS cache or copies already held by applications.
+- Mounts reconnect after policy changes and session expiry, authenticating again
+  against current policy. Old handles must be reopened. Revoked keys and
+  membership deny reconnects; interrupted writes are not replayed.
 - Cache directories stay outside all granted mounts. The worker's JuiceFS
   process and its buffers are outside individual task cgroups.
 
