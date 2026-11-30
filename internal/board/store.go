@@ -19,10 +19,8 @@
 package board
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -34,81 +32,37 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/MikeLuu99/swarm-fs/internal/boardconfig"
+	"github.com/MikeLuu99/swarm-fs/internal/boardrpc"
+	"github.com/MikeLuu99/swarm-fs/pkg/protocol"
+
 	_ "modernc.org/sqlite"
 )
 
-const MaxBodyBytes = 16384
-const MaxRequestBytes = 128 << 10
+const MaxBodyBytes = protocol.MaxBoardBodyBytes
+const MaxRequestBytes = protocol.MaxBoardRequestBytes
 
 var name = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 var requestID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$`)
 
 var ErrConflict = errors.New("request ID already belongs to a different message")
 
-// Config is trusted controller configuration, not a caller-selected database.
-type Config struct {
-	Directory string
-	Namespace string
-}
-
-func (c Config) Validate() error {
-	if !filepath.IsAbs(c.Directory) || filepath.Clean(c.Directory) != c.Directory || c.Directory == "/" || !name.MatchString(c.Namespace) {
-		return fmt.Errorf("board needs a clean absolute local directory and a filesystem namespace")
-	}
-	return nil
-}
+// Config remains an alias for existing controller configurations.
+type Config = boardconfig.Config
 
 type Actor struct {
 	Name string
 	Kind string // "identity" comes from SSH authentication; "admin" from the local controller.
 }
 
-type Request struct {
-	Action      string
-	Channel     string
-	Description string
-	Body        string
-	RequestID   string
-	ParentID    int64
-	Thread      int64
-	After       int64
-	Limit       int
-	RootsOnly   bool
-}
+// Aliases preserve the board API and wire format while allowing clients to use
+// protocol types without importing SQLite or other server implementation code.
+type Request = protocol.BoardRequest
+type Channel = protocol.BoardChannel
+type Message = protocol.BoardMessage
+type Response = protocol.BoardResponse
 
-type Channel struct {
-	Name        string
-	Description string
-	CreatedBy   string
-	CreatedAt   string
-}
-
-type Message struct {
-	ID         int64
-	Channel    string
-	ParentID   int64
-	Author     string
-	AuthorKind string
-	Body       string
-	RequestID  string
-	CreatedAt  string
-	Replies    int64
-}
-
-type Response struct {
-	Channels   []Channel `json:",omitempty"`
-	Messages   []Message `json:",omitempty"`
-	Message    *Message  `json:",omitempty"`
-	Root       *Message  `json:",omitempty"`
-	NextCursor int64
-	Replayed   bool
-	Error      string `json:",omitempty"`
-}
-
-type AdminRequest struct {
-	Project string
-	Request Request
-}
+type AdminRequest = boardrpc.AdminRequest
 
 type Store struct {
 	db        *sql.DB
@@ -422,17 +376,5 @@ SELECT ?,?,coalesce(max(id),0)+1,?,?,?,?,?,?,? FROM messages WHERE namespace=? A
 }
 
 func Decode(reader io.Reader, value any) error {
-	data, err := io.ReadAll(io.LimitReader(reader, MaxRequestBytes+1))
-	if err != nil || len(data) > MaxRequestBytes {
-		return fmt.Errorf("expected one bounded board request")
-	}
-	d := json.NewDecoder(bytes.NewReader(data))
-	d.DisallowUnknownFields()
-	if err := d.Decode(value); err != nil {
-		return fmt.Errorf("invalid board request")
-	}
-	if err := d.Decode(new(any)); err != io.EOF {
-		return fmt.Errorf("expected one bounded board request")
-	}
-	return nil
+	return protocol.Decode(reader, value, MaxRequestBytes)
 }

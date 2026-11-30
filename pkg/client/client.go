@@ -1,0 +1,221 @@
+/*
+ * JuiceFS, Copyright 2026 Juicedata, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Package client provides mount-free access for applications and agent harnesses.
+// All file and board permissions are enforced by the gateway, using the same
+// identity and logical paths as SSHFS. This package never executes guest code locally.
+package client
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"regexp"
+	"time"
+
+	"github.com/MikeLuu99/swarm-fs/pkg/protocol"
+	"github.com/pkg/sftp"
+	"golang.org/x/crypto/ssh"
+)
+
+// Config selects a pinned gateway and the caller's project. Auth may use private
+// key signers, an SSH agent, or another supported SSH authentication method.
+// The server chooses roles and host paths from its trusted policy.
+type Config struct {
+	Server  string
+	User    string
+	Project string
+	HostKey ssh.PublicKey
+	Auth    []ssh.AuthMethod
+}
+
+type Client struct{ config Config }
+
+type BoardRequest = protocol.BoardRequest
+type BoardResponse = protocol.BoardResponse
+type RunRequest = protocol.RunRequest
+type RunResult = protocol.RunResult
+
+var identifier = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
+
+// New validates connection settings. Each operation authenticates a fresh
+// connection so no idle filesystem worker is reserved between calls.
+func New(cfg Config) (*Client, error) {
+	if _, _, err := net.SplitHostPort(cfg.Server); err != nil {
+		return nil, fmt.Errorf("server requires host:port")
+	}
+	if !identifier.MatchString(cfg.User) || !identifier.MatchString(cfg.Project) || cfg.HostKey == nil || len(cfg.Auth) == 0 {
+		return nil, fmt.Errorf("user, project, pinned host key, and authentication are required")
+	}
+	cfg.Auth = append([]ssh.AuthMethod(nil), cfg.Auth...)
+	return &Client{config: cfg}, nil
+}
+
+func (c *Client) withSSH(ctx context.Context, fn func(*ssh.Client) error) error {
+	cfg := c.config
+	raw, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", cfg.Server)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = raw.Close() }()
+	stop := context.AfterFunc(ctx, func() { _ = raw.Close() })
+	defer stop()
+	deadline := time.Now().Add(10 * time.Second)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	if err := raw.SetDeadline(deadline); err != nil {
+		return err
+	}
+	conn, channels, requests, err := ssh.NewClientConn(raw, cfg.Server, &ssh.ClientConfig{
+		User: cfg.User + "+" + cfg.Project, Auth: cfg.Auth, HostKeyCallback: ssh.FixedHostKey(cfg.HostKey),
+	})
+	if err != nil {
+		return err
+	}
+	remote := ssh.NewClient(conn, channels, requests)
+	defer func() { _ = remote.Close() }()
+	if err := raw.SetDeadline(time.Time{}); err != nil {
+		return err
+	}
+	err = fn(remote)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
+}
+
+// WithFiles groups filesystem work in one authenticated SFTP session, avoiding
+// a handshake per operation. Handles must be closed before the callback returns.
+// Cancellation closes the connection. A policy change ends the session; callers
+// can start a new operation to authenticate against the current policy.
+func (c *Client) WithFiles(ctx context.Context, fn func(*sftp.Client) error) error {
+	return c.withSSH(ctx, func(remote *ssh.Client) error {
+		files, err := sftp.NewClient(remote)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = files.Close() }()
+		return fn(files)
+	})
+}
+
+// ReadFile reads at most maxBytes; use WithFiles for streaming or large files.
+func (c *Client) ReadFile(ctx context.Context, name string, maxBytes int64) ([]byte, error) {
+	if maxBytes < 1 || maxBytes >= 1<<62 {
+		return nil, fmt.Errorf("positive bounded read size required")
+	}
+	var data []byte
+	err := c.WithFiles(ctx, func(files *sftp.Client) error {
+		file, err := files.Open(name)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = file.Close() }()
+		data, err = io.ReadAll(io.LimitReader(file, maxBytes+1))
+		if err == nil && int64(len(data)) > maxBytes {
+			return fmt.Errorf("file exceeds read limit; use streaming")
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+// WriteFile creates or truncates a permitted file. An error may leave a partial
+// write; it is never retried automatically. Use WithFiles for explicit staging.
+func (c *Client) WriteFile(ctx context.Context, name string, data []byte) error {
+	return c.WithFiles(ctx, func(files *sftp.Client) error {
+		file, err := files.OpenFile(name, os.O_CREATE|os.O_TRUNC|os.O_WRONLY)
+		if err != nil {
+			return err
+		}
+		_, err = file.Write(data)
+		return errors.Join(err, file.Close())
+	})
+}
+
+func (c *Client) ReadDir(ctx context.Context, name string) ([]os.FileInfo, error) {
+	var entries []os.FileInfo
+	err := c.WithFiles(ctx, func(files *sftp.Client) error {
+		var err error
+		entries, err = files.ReadDir(name)
+		return err
+	})
+	return entries, err
+}
+
+type responseBuffer struct{ bytes.Buffer }
+
+func (b *responseBuffer) Write(p []byte) (int, error) {
+	if len(p) > (16<<20)-b.Len() {
+		return 0, fmt.Errorf("RPC response exceeds limit")
+	}
+	return b.Buffer.Write(p)
+}
+
+func (c *Client) rpc(ctx context.Context, command string, request, response any) error {
+	data, err := json.Marshal(request)
+	if err != nil {
+		return err
+	}
+	if len(data) > protocol.MaxBoardRequestBytes {
+		return fmt.Errorf("RPC request exceeds limit")
+	}
+	return c.withSSH(ctx, func(remote *ssh.Client) error {
+		session, err := remote.NewSession()
+		if err != nil {
+			return err
+		}
+		defer func() { _ = session.Close() }()
+		var output responseBuffer
+		session.Stdin = bytes.NewReader(data)
+		session.Stdout = &output
+		session.Stderr = io.Discard
+		if err := session.Run(command); err != nil {
+			return err
+		}
+		return json.Unmarshal(output.Bytes(), response)
+	})
+}
+
+func (c *Client) Board(ctx context.Context, request BoardRequest) (BoardResponse, error) {
+	var response BoardResponse
+	err := c.rpc(ctx, "board", request, &response)
+	if err == nil && response.Error != "" {
+		err = errors.New(response.Error)
+	}
+	return response, err
+}
+
+// Run starts a fresh remote sandbox and waits for cleanup. There is no automatic
+// retry, detached job, or queue: after a transport failure side effects may have
+// committed. The server must explicitly enable execution for this project.
+func (c *Client) Run(ctx context.Context, request RunRequest) (RunResult, error) {
+	var response RunResult
+	err := c.rpc(ctx, "run", request, &response)
+	if err == nil && response.Error != "" {
+		err = errors.New(response.Error)
+	}
+	return response, err
+}

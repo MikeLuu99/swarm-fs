@@ -36,8 +36,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/MikeLuu99/swarm-fs/internal/board"
+	"github.com/MikeLuu99/swarm-fs/internal/boardconfig"
+	"github.com/MikeLuu99/swarm-fs/internal/boardrpc"
 	"github.com/MikeLuu99/swarm-fs/internal/gateway"
+	"github.com/MikeLuu99/swarm-fs/pkg/protocol"
 	"github.com/MikeLuu99/swarm-fs/pkg/sandbox"
 
 	"golang.org/x/crypto/ssh"
@@ -115,7 +117,7 @@ func Init(ctx context.Context, o Options) error {
 		return err
 	}
 	o.boardNamespace = fmt.Sprintf("%x", namespace)
-	cfg.Board = &board.Config{Directory: "/var/lib/swarm-boards", Namespace: o.boardNamespace}
+	cfg.Board = &boardconfig.Config{Directory: "/var/lib/swarm-boards", Namespace: o.boardNamespace}
 	key, err := hostKey(o.HostKey)
 	if err != nil {
 		return err
@@ -286,7 +288,7 @@ func enableBoardStorage(dir string) error {
 			return err
 		}
 	}
-	expected := board.Config{Directory: "/var/lib/swarm-boards", Namespace: host.BoardNamespace}
+	expected := boardconfig.Config{Directory: "/var/lib/swarm-boards", Namespace: host.BoardNamespace}
 	if err := expected.Validate(); err != nil {
 		return err
 	}
@@ -581,6 +583,7 @@ func normalizeGateway(cfg *gateway.Config, sourceMount string) error {
 		project.RuntimeRoot = "/srv/agent-runtime"
 		cfg.Projects[name] = project
 	}
+	cfg.BoardServiceSocket = "" // Use the hosted worker's private default socket.
 	cfg.Listen = "0.0.0.0:2222"
 	cfg.HostKeyFile = "/run/anton-fs/host_key"
 	cfg.WorkerExecutable = "/usr/local/bin/anton-fs"
@@ -644,23 +647,23 @@ func Address(dir string) (string, error) {
 	return net.JoinHostPort("127.0.0.1", fmt.Sprint(cfg.Port)), nil
 }
 
-func Board(ctx context.Context, dir string, input board.AdminRequest) (board.Response, error) {
+func Board(ctx context.Context, dir string, input boardrpc.AdminRequest) (protocol.BoardResponse, error) {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
-		return board.Response{}, err
+		return protocol.BoardResponse{}, err
 	}
 	data, err := json.Marshal(input)
 	if err != nil {
-		return board.Response{}, err
+		return protocol.BoardResponse{}, err
 	}
 	args := append(composeArgs(dir), "exec", "-T", "gateway", "/usr/local/bin/anton-fs", "board-worker", "--config", "/run/anton-fs-policy/gateway.secret")
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	cmd.Stdin = strings.NewReader(string(data))
 	output, err := cmd.Output()
 	if err != nil {
-		return board.Response{}, fmt.Errorf("message board unavailable; start or upgrade the local worker with swarm-fs host up")
+		return protocol.BoardResponse{}, fmt.Errorf("message board unavailable; start or upgrade the local worker with swarm-fs host up")
 	}
-	var response board.Response
+	var response protocol.BoardResponse
 	if err := json.Unmarshal(output, &response); err != nil {
 		return response, fmt.Errorf("invalid board response")
 	}

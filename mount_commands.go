@@ -41,7 +41,10 @@ Commands:
   host     init|up|down|status|logs  Host locally with Docker / OrbStack
   doctor   [--mount [--backend fskit]]
   dashboard [--state-dir DIR] [--listen 127.0.0.1:8787]
-  board    channels|create-channel|read|post  Project message board
+  board    channels|create-channel|read|post|wait  Optional messaging
+  board    serve --config FILE  Run the independent local board service
+  fs       ls|read|write|mkdir|rename|rm  Files without a local mount
+  exec     [--profile FILE] PROJECT -- COMMAND [ARGS...]  Remote gVisor execution
   serve    -config gateway.json
   login    -server HOST:PORT -user NAME -identity KEY -host-key HOST_KEY.pub
   login    --local --user NAME --identity KEY [--state-dir DIR]
@@ -81,6 +84,9 @@ administrator-approved SSH key and a host public key supplied by the admin.`)
 	if args[0] == "board" {
 		return boardCommand(ctx, args[1:])
 	}
+	if args[0] == "fs" || args[0] == "exec" {
+		return clientCommand(ctx, args)
+	}
 	if args[0] == "board-worker" {
 		return boardWorker(ctx, args[1:])
 	}
@@ -94,7 +100,7 @@ administrator-approved SSH key and a host public key supplied by the admin.`)
 		if *config == "" || f.NArg() != 0 {
 			return fmt.Errorf("usage: swarm-fs serve -config gateway.json")
 		}
-		cfg, err := gateway.ReadConfig(*config)
+		cfg, err := gateway.ReadFilesystemConfig(*config)
 		if err != nil {
 			return err
 		}

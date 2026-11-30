@@ -30,6 +30,10 @@ All configuration is administrator-owned. Tasks and clients cannot supply roles,
 | `MaxSessionSeconds` | Maximum connection lifetime, from 1 to 86400 seconds. |
 | `MaxConnections` | Maximum concurrent SSH connections, including handshakes. Must be bounded. |
 | `Runner` | Runner type, trusted executable, and delegated cgroup parent. |
+| `BoardEnabled` | Optional boolean. `false` disables board forwarding and skips the bundled service on the next worker start; history is retained. |
+| `BoardServiceSocket` | Optional private board endpoint, default `/run/anton-fs/board.sock`; excluded from filesystem authorization revisions. |
+| `Board` | Legacy bundled storage settings (`Directory`, `Namespace`), owned by the independent service. See [board deployment](/swarm-fs/agents/board/). |
+| `Execution` | Optional native execution: explicit `Projects`, `MaxSeconds` within the session lifetime, and `MaxConcurrent` within the connection limit. Requires gVisor; absent means disabled. See [remote execution](/swarm-fs/agents/client/). |
 | `Users` | Approved public keys and project-to-role memberships. |
 | `Projects` | Worker paths, runtime, resource limits, and role grants for each project. |
 
@@ -44,7 +48,8 @@ All configuration is administrator-owned. Tasks and clients cannot supply roles,
 | --- | --- |
 | `Root` | Existing subdirectory of the JuiceFS mount. Never the volume root. |
 | `RunsRoot` | Existing directory for private run directories, separate from `Root`. |
-| `RuntimeRoot` | Trusted, minimal runtime directory. |
+| `RuntimeRoot` | Trusted prepared root filesystem. New hosted images use `/srv/agent-runtime` with Bash/Python; see [CPU runtimes](/swarm-fs/agents/runtimes/). |
+| `StateRoot` | Optional persistent private per-identity state, separate from data, runs, and runtime. |
 | `Identity` | `UID` and `GID` mapped inside the sandbox. |
 | `Limits` | `MemoryBytes`, `PIDs`, and `CPUQuota`. |
 | `Roles` | Map of role names to directory grant lists. |

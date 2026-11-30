@@ -1,0 +1,2 @@
+# No additional Python packages in the base CPU runtime.
+# Projects may supply a hash-locked requirements file at image build time.

@@ -40,26 +40,7 @@ func TestNeonR2PersistenceIntegration(t *testing.T) {
 	if os.Getenv("SWARM_REMOTE_TEST") != "1" {
 		t.Skip("manual Neon/R2 dev-volume test")
 	}
-	meta, err := url.Parse(os.Getenv("META_URL"))
-	if err != nil || meta.Scheme != "postgres" || !strings.HasSuffix(meta.Hostname(), ".neon.tech") {
-		t.Fatal("expected Neon PostgreSQL metadata; connection details withheld")
-	}
-	raw, err := os.ReadFile(filepath.Join(os.Getenv("SANDBOX_MOUNT_ROOT"), ".config"))
-	if err != nil {
-		t.Fatal("cannot inspect trusted JuiceFS mount configuration")
-	}
-	var config struct {
-		NoInternal bool
-		Format     struct{ Storage, Bucket string }
-	}
-	if err := json.Unmarshal(raw, &config); err != nil {
-		t.Fatal("invalid trusted JuiceFS configuration")
-	}
-	expected := strings.TrimRight(os.Getenv("R2_ENDPOINT"), "/") + "/" + os.Getenv("R2_BUCKET")
-	if !config.NoInternal || config.Format.Storage != "s3" || strings.TrimRight(config.Format.Bucket, "/") != expected {
-		t.Fatal("expected --no-internal mount backed by the configured R2 bucket; values withheld")
-	}
-	t.Log("verified Neon PostgreSQL metadata and configured R2 S3 storage; internal controls disabled")
+	verifyNeonR2Storage(t)
 	const size = 8 << 20
 	var evidence struct {
 		Bytes            int     `json:"bytes"`
@@ -178,4 +159,28 @@ func remoteObjectGetBytes(t *testing.T) float64 {
 		t.Fatal(err)
 	}
 	return bytes
+}
+
+func verifyNeonR2Storage(t *testing.T) {
+	t.Helper()
+	meta, err := url.Parse(os.Getenv("META_URL"))
+	if err != nil || meta.Scheme != "postgres" || !strings.HasSuffix(meta.Hostname(), ".neon.tech") {
+		t.Fatal("expected Neon PostgreSQL metadata; connection details withheld")
+	}
+	raw, err := os.ReadFile(filepath.Join(os.Getenv("SANDBOX_MOUNT_ROOT"), ".config"))
+	if err != nil {
+		t.Fatal("cannot inspect trusted JuiceFS mount configuration")
+	}
+	var config struct {
+		NoInternal bool
+		Format     struct{ Storage, Bucket string }
+	}
+	if err := json.Unmarshal(raw, &config); err != nil {
+		t.Fatal("invalid trusted JuiceFS configuration")
+	}
+	expected := strings.TrimRight(os.Getenv("R2_ENDPOINT"), "/") + "/" + os.Getenv("R2_BUCKET")
+	if !config.NoInternal || config.Format.Storage != "s3" || strings.TrimRight(config.Format.Bucket, "/") != expected {
+		t.Fatal("expected --no-internal mount backed by the configured R2 bucket; values withheld")
+	}
+	t.Log("verified Neon PostgreSQL metadata and configured R2 S3 storage; internal controls disabled")
 }

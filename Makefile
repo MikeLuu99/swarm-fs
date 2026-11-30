@@ -1,8 +1,11 @@
+RUNTIME_REQUIREMENTS ?= deploy/runtime/requirements-base.lock
+RUNTIME_IMAGE ?= swarm-fs-runtime:cpu
+
 REMOTE_STORAGE_CONFIG ?= $(CURDIR)/bin/local/storage.secret
 
 GOLANGCI_LINT ?= $(if $(wildcard bin/golangci-lint),bin/golangci-lint,golangci-lint)
 
-.PHONY: build test vet lint lint-fmt fmt worker-build worker-check test-linux test-neon-r2 test-deploy local-up local-down local-status local-logs dashboard-build dashboard-check dashboard
+.PHONY: runtime-build test-ml-cpu test-ml-neon-r2 build test vet lint lint-fmt fmt worker-build worker-check test-linux test-neon-r2 test-deploy local-up local-down local-status local-logs dashboard-build dashboard-check dashboard
 
 build:
 	go build -o bin/swarm-fs .
@@ -36,6 +39,16 @@ dashboard: build dashboard-build
 fmt:
 	go fmt ./...
 
+runtime-build:
+	docker build -f deploy/Dockerfile.runtime --build-arg RUNTIME_REQUIREMENTS="$(RUNTIME_REQUIREMENTS)" -t "$(RUNTIME_IMAGE)" .
+
+test-ml-cpu:
+	bash scripts/test-ml-cpu.sh
+
+# Manual only: creates and retains a unique training namespace on the dev DFS.
+test-ml-neon-r2:
+	bash scripts/test-ml-cpu.sh "$(REMOTE_STORAGE_CONFIG)"
+
 worker-build:
 	docker build -f deploy/Dockerfile.worker -t anton-fs-worker .
 
@@ -55,6 +68,8 @@ test-deploy:
 	bash -n scripts/test-linux.sh
 	bash -n deploy/fly/entrypoint.sh
 	bash -n scripts/test-neon-r2.sh
+	bash -n scripts/test-ml-cpu.sh
+	bash -n deploy/runtime/setup.sh
 
 # Storage settings are mounted as private files, never Compose interpolation.
 local-up:

@@ -35,11 +35,16 @@ probe_mounted=0
 cloud_mounted=0
 mount_pid=
 gateway_pid=
+board_pid=
 cleanup() {
     trap - EXIT TERM INT
     if [[ -n $gateway_pid ]]; then
         kill -TERM "$gateway_pid" 2>/dev/null || true
         wait "$gateway_pid" 2>/dev/null || true
+    fi
+    if [[ -n $board_pid ]]; then
+        kill -TERM "$board_pid" 2>/dev/null || true
+        wait "$board_pid" 2>/dev/null || true
     fi
     if [[ $cloud_mounted == 1 ]]; then timeout 15s juicefs umount /srv/juicefs || true; fi
     if [[ -n $mount_pid ]]; then
@@ -56,12 +61,15 @@ trap cleanup EXIT
 trap 'exit 0' TERM INT
 echo '+cpu +memory +pids' > "$cgroup_parent/cgroup.subtree_control"
 
-mkdir -p "$probe/mount" /srv/agent-runtime/usr/local/bin \
-    /srv/agent-runtime/proc /srv/agent-runtime/dev /srv/agent-runtime/tmp \
-    /srv/agent-runtime/work /srv/agent-runtime/output \
-    /srv/agent-runtime/memory /srv/agent-runtime/inputs \
-    /srv/agent-runtime/project/frontend /srv/agent-runtime/project/backend
-cp /usr/local/bin/anton-fs /srv/agent-runtime/usr/local/bin/anton-fs
+# The image contains a prepared, credential-free CPU root. Never bind the host
+# root or install dependencies during task startup.
+for runtime_file in /bin/bash /usr/local/bin/python /usr/local/bin/anton-fs /etc/swarm-fs/runtime.json; do
+    if [[ ! -f /srv/agent-runtime$runtime_file ]]; then
+        echo 'Prepared CPU runtime is missing; rebuild the hosted worker image.' >&2
+        exit 1
+    fi
+done
+mkdir -p "$probe/mount"
 
 # Probe FUSE with disposable LOCAL storage before reading cloud credentials.
 juicefs --no-agent format --storage file --bucket "$probe/objects" \
@@ -94,9 +102,16 @@ if ! /usr/local/bin/anton-fs -config "$probe/policy.json" -agent preflight -- \
     cat "$probe/runner.log" >&2
     exit 1
 fi
+if ! /usr/local/bin/anton-fs -config "$probe/policy.json" -agent preflight -- \
+    /bin/bash -c 'set -euo pipefail; test "$(cat /project/check)" = ready; git --version; python -c "import ssl, sqlite3; print(\"CPU runtime ready\")"' \
+    >> "$probe/runner.log" 2>&1; then
+    echo 'Prepared CPU runtime preflight failed:' >&2
+    cat "$probe/runner.log" >&2
+    exit 1
+fi
 juicefs umount "$probe/mount"
 probe_mounted=0
-echo 'Worker preflight passed: FUSE, gVisor, cgroup v2, clone3, and cleanup.'
+echo 'Worker preflight passed: FUSE, gVisor, cgroup v2, clone3, Bash/Python, and cleanup.'
 if [[ $mode == preflight ]]; then exit 0; fi
 
 for file in /run/anton-fs/storage.env /run/anton-fs/host_key; do
@@ -110,8 +125,8 @@ if [[ ! -s $gateway_config ]]; then echo 'Missing gateway policy file.' >&2; exi
     source /run/anton-fs/storage.env
     [[ $JUICEFS_BIN == /usr/local/bin/juicefs && $JUICEFS_MOUNTPOINT == /srv/juicefs ]]
 ) || { echo 'Hosted storage must use /usr/local/bin/juicefs and /srv/juicefs.' >&2; exit 1; }
-# Create empty mount targets for every configured role in the minimal runtime.
-# No shell, interpreter, credentials, or storage client is copied into it.
+# Create empty mount targets for administrator-approved grants in the prepared
+# runtime. Guest processes see its read-only root and only their scoped mounts.
 targets=$(jq -r '[(.Projects[].Roles[]?[]? | .Target), (.Projects[] | select(.StateRoot != null and .StateRoot != "") | "/project/state")] | unique | .[]' "$gateway_config")
 while IFS= read -r target; do
     [[ -z $target ]] && continue
@@ -136,6 +151,12 @@ for ((attempt=0; attempt<240; attempt++)); do
     sleep 0.5
 done
 if [[ $cloud_mounted != 1 ]]; then echo 'Cloud mount readiness timed out.' >&2; exit 1; fi
+# Messaging is an optional independent process. Its exit does not stop the
+# filesystem gateway or JuiceFS mount; only required processes are supervised below.
+if jq -e '.BoardEnabled != false and .Board != null' "$gateway_config" >/dev/null; then
+    env -i PATH=/usr/local/bin:/usr/bin:/bin /usr/local/bin/anton-fs board serve --config "$gateway_config" > /run/anton-fs/board.log 2>&1 &
+    board_pid=$!
+fi
 /usr/local/bin/anton-fs serve -config "$gateway_config" -cgroup-parent "$cgroup_parent" &
 gateway_pid=$!
 wait -n "$mount_pid" "$gateway_pid" || true

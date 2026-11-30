@@ -27,7 +27,8 @@ import (
 	"time"
 
 	"github.com/MikeLuu99/swarm-fs/internal/board"
-	"github.com/MikeLuu99/swarm-fs/internal/gateway"
+	"github.com/MikeLuu99/swarm-fs/internal/boardrpc"
+	"github.com/MikeLuu99/swarm-fs/internal/boardservice"
 	"github.com/MikeLuu99/swarm-fs/internal/mountclient"
 )
 
@@ -39,15 +40,38 @@ func boardCommand(ctx context.Context, args []string) error {
   swarm-fs board read [--channel general] [--after CURSOR] [--thread ID] [--limit 50] PROJECT
   swarm-fs board post [--channel general] [--reply-to ID] [--request-id ID] --body TEXT PROJECT
   swarm-fs board post [--channel general] [--request-id ID] --body-file FILE PROJECT
+  swarm-fs board wait [--after CURSOR] [--wait 25] PROJECT
 
-All subcommands accept --profile FILE. Responses are JSON. Put flags before
+Operator service:
+  swarm-fs board serve --config gateway.json [--socket /private/path/board.sock]
+
+Client subcommands accept --profile FILE. Responses are JSON. Put flags before
 PROJECT. Reuse a request ID to safely retry an uncertain post. --body-file -
 reads stdin. Board authors and project access come from SSH authentication.
 The board uses separate local SQLite storage, not JuiceFS metadata.`)
 		return nil
 	}
+	if args[0] == "serve" {
+		f := flag.NewFlagSet("board serve", flag.ContinueOnError)
+		config := f.String("config", "", "trusted board/shared identity configuration")
+		socket := f.String("socket", "", "private Unix socket; defaults to BoardServiceSocket")
+		if err := f.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *config == "" || f.NArg() != 0 {
+			return fmt.Errorf("usage: swarm-fs board serve --config FILE [--socket PATH]")
+		}
+		if *socket == "" {
+			value, err := boardrpc.SocketForConfig(*config)
+			if err != nil {
+				return err
+			}
+			*socket = value
+		}
+		return boardservice.Serve(ctx, *config, *socket)
+	}
 	action := args[0]
-	if action != "channels" && action != "create-channel" && action != "read" && action != "post" {
+	if action != "channels" && action != "create-channel" && action != "read" && action != "post" && action != "wait" {
 		return fmt.Errorf("unknown board command; run swarm-fs board help")
 	}
 	defaultProfile, err := mountclient.DefaultProfile()
@@ -62,8 +86,12 @@ The board uses separate local SQLite storage, not JuiceFS metadata.`)
 	switch action {
 	case "create-channel":
 		f.StringVar(&request.Description, "description", "", "channel description")
-	case "read":
+	case "read", "wait":
 		request.Action = "messages"
+		if action == "wait" {
+			request.Action = "wait"
+			f.IntVar(&request.WaitSeconds, "wait", 25, "maximum wait in seconds (1..25)")
+		}
 		f.Int64Var(&request.After, "after", 0, "resume after this message ID")
 		f.Int64Var(&request.Thread, "thread", 0, "read a root message and its replies")
 		f.IntVar(&request.Limit, "limit", 50, "maximum messages (1..100)")
@@ -112,7 +140,14 @@ The board uses separate local SQLite storage, not JuiceFS metadata.`)
 	if err != nil {
 		return fmt.Errorf("load SSH profile (login first): %w", err)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	duration := 20 * time.Second
+	if action == "wait" {
+		if request.WaitSeconds < 1 || request.WaitSeconds > 25 {
+			return fmt.Errorf("wait must be 1..25 seconds")
+		}
+		duration = time.Duration(request.WaitSeconds+10) * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, duration)
 	defer cancel()
 	response, err := mountclient.Board(ctx, p, f.Arg(0), request, os.Stderr)
 	if err != nil {
@@ -134,30 +169,15 @@ func boardWorker(ctx context.Context, args []string) error {
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected board worker arguments")
 	}
-	cfg, err := gateway.ReadConfig(*config)
-	if err != nil {
-		return fmt.Errorf("cannot read board policy")
-	}
-	if cfg.Board == nil {
-		return fmt.Errorf("board not enabled; start or upgrade the local worker")
-	}
 	var input board.AdminRequest
 	if err := board.Decode(os.Stdin, &input); err != nil {
 		return err
 	}
-	if _, ok := cfg.Projects[input.Project]; !ok {
-		return fmt.Errorf("project not found")
-	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
-	store, err := board.Open(ctx, *cfg.Board)
+	response, err := boardrpc.Admin(ctx, *config, input)
 	if err != nil {
-		return fmt.Errorf("local board storage unavailable")
-	}
-	defer func() { _ = store.Close() }()
-	response, err := store.Handle(ctx, input.Project, board.Actor{Name: "local-admin", Kind: "admin"}, input.Request)
-	if err != nil {
-		response.Error = "Board request failed; check the fields and retry with the same request ID."
+		response.Error = err.Error()
 	}
 	return json.NewEncoder(os.Stdout).Encode(response)
 }

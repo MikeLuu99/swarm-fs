@@ -8,7 +8,7 @@ swarm-fs will provide **four ways to connect to the same RBAC filesystem**. This
 | Milestone | Connection method | User experience | Current status |
 | --- | --- | --- | --- |
 | 1 — current | **swarm-fs CLI** | A local filesystem for your application. | Prototype on Linux and macOS through SSH/SFTP + SSHFS. |
-| 2 | **swarm-fs SDK** | Read files directly from your application. | Planned. No public application SDK/API yet. |
+| 2 | **swarm-fs SDK** | Read files directly from your application. | Go SDK over SSH/SFTP; HTTP API and further adapters planned. |
 | 3 | **Kubernetes CSI** | Persistent volumes for your cluster. | Planned. No swarm-fs CSI integration yet. |
 | 4 | **S3 API** | Connect with an SDK or the AWS CLI. | Planned. No RBAC-aware S3 endpoint yet. |
 
@@ -26,8 +26,8 @@ swarm-fs will provide **four ways to connect to the same RBAC filesystem**. This
 
 ## Milestone 1.1: Caching and performance — in progress
 
-Caching supports all four access methods. Start with the existing JuiceFS worker
-cache before the SDK, then evaluate client and multi-worker caching. See
+Caching supports all four access methods. Use the existing JuiceFS worker cache, measure workloads alongside SDK development,
+then evaluate client and multi-worker caching. See
 [caching design and Archil research](/swarm-fs/reference/caching/).
 
 - [ ] C1: Cold/warm benchmarks for code, agent handoffs, and training inputs.
@@ -41,13 +41,26 @@ cache before the SDK, then evaluate client and multi-worker caching. See
 - [ ] C5: Shared caching across workers when measurements justify its cost;
   assess durable writeback as separate work.
 
-## Milestone 2: Application and agent SDK
+## Milestone 2: Application and agent SDK — in progress
 
-- [ ] Authenticated file API that derives project roles from the caller.
-- [ ] SDK for file reads and listings, followed by role-authorized writes.
-- [ ] Delegated agent identities and scoped, revocable credentials.
-- [ ] Agent framework/MCP adapters over this access path.
-- [ ] Keep command execution inside the worker sandbox. File access must not require a local mount or macFUSE.
+Follow the [composable design](/swarm-fs/reference/design/): shared storage and current
+RBAC are core; harness memory formats, task scheduling, and review workflows are
+application choices. Agents do not need a laptop mount.
+
+- [x] Reusable Go client for scoped SFTP files and authenticated board RPC, using
+  existing SSH identities; grouped file operations avoid a session per request.
+- [x] Mount-free file CLI and opt-in synchronous remote gVisor execution, with
+  policy rechecks, bounded concurrency, and cancellation on disconnect/revocation.
+- [x] Independent optional board process, private service API, cursor waits, and
+  current messaging authorization; board changes/outages do not revoke file views.
+- [ ] Optional durable per-consumer acknowledgments and richer subscriptions.
+- [ ] **Next:** add one thin MCP/framework adapter over the same client; keep orchestration
+  and model calls independent of the filesystem service.
+- [ ] Add HTTP access and additional language SDKs when integration needs justify
+  another transport. Preserve the same policy and filesystem semantics.
+- [ ] Delegated identities and scoped, revocable credentials beyond approved SSH keys.
+- [ ] Benchmark grouped client calls, cold/warm reads, and execution startup.
+- [ ] Durable execution queues and persistent task compute as optional extensions.
 
 ## Milestone 3: Kubernetes CSI
 
@@ -79,7 +92,10 @@ JuiceFS stores internal chunks in R2. Those objects are not the filesystem's log
 - [x] Local Astro admin dashboard for identities, SSH keys, memberships, roles,
   reviewed policy changes, delivery status, and access previews.
 - [ ] SSO, delegated administrators, and remotely shared administration.
-- [ ] Agent collaboration, write coordination, and review/merge workflows.
-- [ ] Remote sandboxed execution with prepared dependency environments.
+- [ ] Optional collaboration, write coordination, and review/merge integrations.
+- [x] Opt-in synchronous remote gVisor execution using prepared runtimes.
+- [x] Prepared Bash/Python CPU runtimes, build-time hashed dependencies, and runtime provenance.
+- [x] CPU training/resume example with scoped datasets/results and fresh-mount persistence validation.
+- [ ] Optional detached/persistent execution, GPU integration, and automated dependency builds.
 - [x] gVisor OCI runner, shared JuiceFS grants, lifecycle tests, and local latency comparison.
 - [ ] Validate gVisor on production worker hardware and benchmark Neon/R2 workloads; assess shared-mount syscall compatibility.

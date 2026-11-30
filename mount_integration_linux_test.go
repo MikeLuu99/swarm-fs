@@ -32,8 +32,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MikeLuu99/swarm-fs/internal/board"
 	"github.com/MikeLuu99/swarm-fs/internal/gateway"
 	"github.com/MikeLuu99/swarm-fs/internal/mountclient"
+	"github.com/MikeLuu99/swarm-fs/pkg/client"
 	"github.com/MikeLuu99/swarm-fs/pkg/sandbox"
 
 	"github.com/pkg/sftp"
@@ -104,6 +106,9 @@ func testMountGatewayIntegration(t *testing.T, backend string) {
 	f.config.Projects["acme"] = p
 	f.save(t)
 	f.start(t)
+	if backend == "gvisor" {
+		t.Run("mount-free-execution", func(t *testing.T) { testMountFreeExecution(t, f) })
+	}
 	connect := func(user string, key ssh.Signer) (*ssh.Client, *sftp.Client) {
 		t.Helper()
 		c, err := f.dial(user+"+acme", key)
@@ -227,6 +232,42 @@ func testMountGatewayIntegration(t *testing.T, backend string) {
 	if err != nil || string(data) != "frontend" {
 		t.Fatalf("shared read: %q %v", data, err)
 	}
+
+	t.Run("board-process-isolation", func(t *testing.T) {
+		original := f.config.Board
+		f.config.Board = &board.Config{Directory: filepath.Join(f.dir, "isolated-board"), Namespace: "independent"}
+		f.save(t)
+		sdk := fixtureClient(t, f, "alice", f.alice)
+		post, err := sdk.Board(t.Context(), client.BoardRequest{Action: "post", Body: "Before process crash", RequestID: "crash-test"})
+		if err != nil || post.Message == nil {
+			t.Fatalf("board post: %+v %v", post, err)
+		}
+		f.boardStop() // Integration fixture uses a separate process and SIGKILL.
+		if _, err := sdk.Board(t.Context(), client.BoardRequest{Action: "messages"}); err == nil {
+			t.Fatal("crashed board responded")
+		}
+		if err := write(front, "/frontend/board-outage", "files continue"); err != nil {
+			t.Fatalf("board crash broke the existing SFTP worker: %v", err)
+		}
+		f.config.Board = &board.Config{Directory: "invalid", Namespace: "bad/name"}
+		f.save(t)
+		time.Sleep(80 * time.Millisecond)
+		if err := write(front, "/frontend/board-invalid", "files continue"); err != nil {
+			t.Fatalf("invalid board config broke SFTP: %v", err)
+		}
+		f.config.Board = &board.Config{Directory: filepath.Join(f.dir, "isolated-board"), Namespace: "independent"}
+		f.save(t)
+		f.startBoard(t)
+		recovered, err := sdk.Board(t.Context(), client.BoardRequest{Action: "messages"})
+		if err != nil || len(recovered.Messages) != 1 || recovered.Messages[0].ID != post.Message.ID {
+			t.Fatalf("crash recovery lost acknowledged history: %+v %v", recovered, err)
+		}
+		if err := write(front, "/frontend/board-restarted", "files continue"); err != nil {
+			t.Fatalf("board restart broke SFTP: %v", err)
+		}
+		f.config.Board = original
+		f.save(t)
+	})
 
 	profile := mountclient.Profile{Server: f.address, User: "alice", IdentityFile: f.aliceKeyFile, HostKey: string(ssh.MarshalAuthorizedKey(f.host.PublicKey()))}
 	t.Run("versioned-sftp", func(t *testing.T) {

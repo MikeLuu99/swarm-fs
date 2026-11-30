@@ -33,6 +33,7 @@ import (
 
 	"github.com/MikeLuu99/swarm-fs/internal/admin"
 	"github.com/MikeLuu99/swarm-fs/internal/board"
+	"github.com/MikeLuu99/swarm-fs/internal/boardservice"
 	"github.com/MikeLuu99/swarm-fs/internal/gateway"
 	"github.com/MikeLuu99/swarm-fs/pkg/sandbox"
 )
@@ -47,6 +48,7 @@ type adminFixture struct {
 func newAdminFixture(t *testing.T, publish func(context.Context, []byte) (bool, error)) *adminFixture {
 	t.Helper()
 	g := newGatewayFixture(t)
+	g.startBoard(t)
 	assets := t.TempDir()
 	if err := os.WriteFile(filepath.Join(assets, "index.html"), []byte("<html>Anton</html>"), 0600); err != nil {
 		t.Fatal(err)
@@ -489,5 +491,56 @@ func TestDashboardResponsiveDuringPolicyDelivery(t *testing.T) {
 	f.cookie = newCookie
 	if state := f.state(t); state.Delivery != "delivered" {
 		t.Fatal("completed delivery not reflected")
+	}
+}
+
+func TestDashboardUsesIndependentBoardConfiguration(t *testing.T) {
+	f := newAdminFixture(t, nil)
+	f.gateway.boardStop()
+	file := filepath.Join(f.gateway.dir, "standalone-board.json")
+	cfg := map[string]any{
+		"Board":              map[string]string{"Directory": filepath.Join(f.gateway.dir, "external-board"), "Namespace": "independent"},
+		"BoardServiceSocket": f.gateway.config.BoardServiceSocket,
+		"Projects":           map[string]any{"acme": map[string]any{}},
+	}
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	listener, cleanup, err := boardservice.Listen(f.gateway.config.BoardServiceSocket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- boardservice.New(file).Serve(ctx, listener) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+		cleanup()
+	})
+	// The filesystem configuration contains only the adapter socket, never this
+	// service's database location or namespace.
+	if f.gateway.config.Board != nil {
+		t.Fatal("test unexpectedly has bundled storage")
+	}
+	response := f.request(t, "POST", "/api/board", board.AdminRequest{Project: "acme", Request: board.Request{Action: "post", Body: "Independent service", RequestID: "independent-1"}})
+	defer func() { _ = response.Body.Close() }()
+	var result board.Response
+	if response.StatusCode != 200 || json.NewDecoder(response.Body).Decode(&result) != nil || result.Message == nil || result.Message.AuthorKind != "admin" {
+		t.Fatalf("independent service unavailable: %d %+v", response.StatusCode, result)
+	}
+	disabled := false
+	f.gateway.config.BoardEnabled = &disabled
+	f.gateway.save(t)
+	disabledResponse := f.request(t, "GET", "/api/board?project=acme", nil)
+	defer func() { _ = disabledResponse.Body.Close() }()
+	if disabledResponse.StatusCode != 503 {
+		t.Fatal("dashboard bypassed disabled adapter")
 	}
 }

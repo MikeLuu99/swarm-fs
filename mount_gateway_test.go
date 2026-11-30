@@ -32,6 +32,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MikeLuu99/swarm-fs/internal/boardservice"
 	"github.com/MikeLuu99/swarm-fs/internal/gateway"
 	"github.com/MikeLuu99/swarm-fs/internal/mountclient"
 	"github.com/MikeLuu99/swarm-fs/pkg/sandbox"
@@ -44,6 +45,7 @@ type gatewayFixture struct {
 	config                                 gateway.Config
 	host, alice, bob                       ssh.Signer
 	pollInterval                           time.Duration
+	boardStop                              func()
 }
 
 func newGatewayFixture(t *testing.T) *gatewayFixture {
@@ -96,6 +98,16 @@ func newGatewayFixture(t *testing.T) *gatewayFixture {
 			"bob":   {PublicKeys: []string{string(ssh.MarshalAuthorizedKey(f.bob.PublicKey()))}, Projects: map[string][]string{"acme": {"backend"}}},
 		}, Projects: map[string]sandbox.Policy{"acme": p},
 	}
+	socketDir, err := os.MkdirTemp("", "swarm-board-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(socketDir) })
+	socketDir, err = filepath.EvalSymlinks(socketDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.config.BoardServiceSocket = filepath.Join(socketDir, "board.sock")
 	f.save(t)
 	return f
 }
@@ -115,8 +127,82 @@ func (f *gatewayFixture) save(t *testing.T) {
 	}
 }
 
+func (f *gatewayFixture) startBoard(t *testing.T) {
+	t.Helper()
+	if f.boardStop != nil {
+		return
+	}
+	if binary := os.Getenv("ANTONFS_TEST_BINARY"); binary != "" {
+		ctx, cancel := context.WithCancel(context.Background())
+		command := exec.CommandContext(ctx, binary, "board", "serve", "--config", f.configFile)
+		command.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin"}
+		if err := command.Start(); err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- command.Wait() }()
+		stopped := false
+		stop := func() {
+			if stopped {
+				return
+			}
+			stopped = true
+			cancel()
+			if err := <-done; err != nil && ctx.Err() == nil {
+				t.Error(err)
+			}
+			f.boardStop = nil
+		}
+		f.boardStop = stop
+		t.Cleanup(stop)
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			conn, err := net.DialTimeout("unix", f.config.BoardServiceSocket, 100*time.Millisecond)
+			if err == nil {
+				_ = conn.Close()
+				break
+			}
+			if time.Now().After(deadline) {
+				stop()
+				t.Fatal("independent board process failed to listen")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		return
+	}
+	listener, cleanup, err := boardservice.Listen(f.config.BoardServiceSocket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- boardservice.New(f.configFile).Serve(ctx, listener) }()
+	stopped := false
+	stop := func() {
+		if stopped {
+			return
+		}
+		stopped = true
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("board service failed to stop")
+		}
+		cleanup()
+		f.boardStop = nil
+	}
+	f.boardStop = stop
+	t.Cleanup(stop)
+}
+
 func (f *gatewayFixture) start(t *testing.T) {
 	t.Helper()
+	f.startBoard(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -229,6 +315,14 @@ func TestGatewayRevocationAndExpiry(t *testing.T) {
 			defer func() { _ = c.Close() }()
 			done := make(chan error, 1)
 			go func() { done <- c.Wait() }()
+			session, err := c.NewSession()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = session.Close() }()
+			if err := session.Start("watch-access"); err != nil {
+				t.Fatal(err)
+			}
 			// Ensure the post-auth policy snapshot has been established.
 			if _, _, err := c.SendRequest("keepalive@test", true, nil); err != nil {
 				t.Fatal(err)

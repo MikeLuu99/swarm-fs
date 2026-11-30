@@ -21,7 +21,9 @@ The trusted Go controller builds a runtime-independent specification from roles 
 - A trusted, minimal root filesystem with required executables/libraries and real target directories: `/proc`, `/dev`, `/tmp`, `/work`, `/output`, and each grant target. Never use host `/` as the runtime or include credentials/caches in it.
 - A nonzero task UID and GID. Examples use 1000:1000, **512 MiB**, **256 host tasks**, and one CPU. Limits include runsc, its sentry, its filesystem proxy, and application processes. These are example budgets, not a guaranteed minimum or automatic increase to existing limits.
 
-To build a Python runtime into a **new, empty** directory:
+New hosted worker images package Bash, Python, pip/venv, Git, and basic tools.
+See [CPU runtimes and dependencies](/swarm-fs/agents/runtimes/) for lockfiles and ML training.
+For a separately managed Linux worker, build a runtime into a **new, empty** directory:
 
 ```sh
 docker build -f deploy/Dockerfile.runtime -t anton-fs-runtime .
@@ -31,7 +33,7 @@ docker export "$runtime_container" | tar -x -C /srv/agent-runtime
 docker rm "$runtime_container"
 ```
 
-Python is `/usr/local/bin/python3` inside the sandbox. Static BusyBox is sufficient for shell-only tests. Install gVisor inside a Linux worker with `sudo bash scripts/install-gvisor.sh`, or use the supplied worker image.
+Bash is `/bin/bash`; Python is `/usr/local/bin/python` (also `python3`) inside the sandbox. Static BusyBox is sufficient for shell-only tests. Install gVisor inside a Linux worker with `sudo bash scripts/install-gvisor.sh`, or use the supplied worker image.
 
 Existing configs with no `Runner.Type` keep their historical Bubblewrap behavior. An explicit `"Type": "bubblewrap"` uses its configured trusted executable (normally `/usr/bin/bwrap`). A missing runsc binary, unsupported flag, kernel restriction, or insufficient budget fails execution. Changing the configured runner revokes active gateway sessions.
 
@@ -75,7 +77,7 @@ Before any runtime code executes, the controller creates a cgroup, sets `memory.
 
 SIGINT, SIGTERM, context cancellation, timeout, normal exit, and execution failure kill remaining descendants with `cgroup.kill`, wait for an empty group, and remove it. Cleanup errors propagate. Runtime bundles are private temporary directories removed after cgroup cleanup succeeds. The launcher sets a parent-death signal; attached runsc also ties its sentry/gofer lifetime to the launcher. A SIGKILL integration test confirms the task stops after controller death. The worker manager must reclaim abandoned empty cgroups, temporary bundles, and retained run directories after an abrupt death.
 
-The local launcher does not watch policy files; terminate affected runs to revoke them. The gateway watches authorization configuration and cancels changed/revoked sessions. Browser SSO, remote arbitrary-code execution APIs, and model/tool orchestration remain future work.
+The local launcher does not watch policy files; terminate affected runs to revoke them. The gateway watches authorization configuration and cancels changed/revoked sessions. The gateway also supports explicitly enabled synchronous remote gVisor execution with the same policy watcher. Browser SSO, detached/persistent execution, and optional model/task orchestration remain future work.
 
 ## Validation and latency
 

@@ -2,6 +2,10 @@
 
 An agent's identity, filesystem state, and compute session have separate lifetimes. The controller authenticates the identity. JuiceFS keeps its files. A sandbox can exit and be recreated. This follows the workspace/compute separation described in [Hello's JuiceFS case study](https://juicefs.com/en/blog/user-stories/hello-builds-stateful-ai-workspace-with-juicefs).
 
+Directory layouts, memory filenames, and the bounded exercises below are application
+conventions. Harnesses can choose their own formats and coordination model; see
+[the composable design](../website/src/content/docs/reference/design.md).
+
 ## State and compute lifetimes
 
 ```mermaid

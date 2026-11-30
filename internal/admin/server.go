@@ -38,8 +38,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/MikeLuu99/swarm-fs/internal/board"
+	"github.com/MikeLuu99/swarm-fs/internal/boardrpc"
 	"github.com/MikeLuu99/swarm-fs/internal/gateway"
+	"github.com/MikeLuu99/swarm-fs/pkg/protocol"
 	"github.com/MikeLuu99/swarm-fs/pkg/sandbox"
 
 	"golang.org/x/crypto/ssh"
@@ -48,7 +49,7 @@ import (
 type Options struct {
 	Address, ConfigFile, AssetsDir, GatewayAddress string
 	Publish                                        func(context.Context, []byte) (bool, error)
-	Board                                          func(context.Context, board.AdminRequest) (board.Response, error)
+	Board                                          func(context.Context, boardrpc.AdminRequest) (protocol.BoardResponse, error)
 }
 
 type Policy struct {
@@ -233,14 +234,14 @@ func (s *Server) snapshot(cfg *gateway.Config, data []byte) Snapshot {
 			delivery = "delivered"
 		}
 	}
-	return Snapshot{Revision: revision(data), Policy: p, Fingerprints: fingerprints, MaxSessionSeconds: cfg.MaxSessionSeconds, MaxConnections: cfg.MaxConnections, GatewayAddress: s.o.GatewayAddress, Activity: events, Delivery: delivery, BoardEnabled: cfg.Board != nil}
+	return Snapshot{Revision: revision(data), Policy: p, Fingerprints: fingerprints, MaxSessionSeconds: cfg.MaxSessionSeconds, MaxConnections: cfg.MaxConnections, GatewayAddress: s.o.GatewayAddress, Activity: events, Delivery: delivery, BoardEnabled: (cfg.BoardEnabled == nil || *cfg.BoardEnabled) && (cfg.Board != nil || cfg.BoardServiceSocket != "")}
 }
 
 func (s *Server) board(w http.ResponseWriter, r *http.Request) {
-	var input board.AdminRequest
+	var input boardrpc.AdminRequest
 	if r.Method == http.MethodGet {
 		input.Project = r.URL.Query().Get("project")
-		input.Request = board.Request{Action: "state", Channel: r.URL.Query().Get("channel"), Limit: 100}
+		input.Request = protocol.BoardRequest{Action: "state", Channel: r.URL.Query().Get("channel"), Limit: 100}
 		for key, target := range map[string]*int64{"after": &input.Request.After, "thread": &input.Request.Thread} {
 			if value := r.URL.Query().Get(key); value != "" {
 				n, err := strconv.ParseInt(value, 10, 64)
@@ -270,18 +271,17 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "Project not found.")
 		return
 	}
+	if cfg.BoardEnabled != nil && !*cfg.BoardEnabled {
+		fail(w, 503, "The message board is disabled.")
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	var response board.Response
+	var response protocol.BoardResponse
 	if s.o.Board != nil {
 		response, err = s.o.Board(ctx, input)
-	} else if cfg.Board != nil {
-		var store *board.Store
-		store, err = board.Open(ctx, *cfg.Board)
-		if err == nil {
-			defer func() { _ = store.Close() }()
-			response, err = store.Handle(ctx, input.Project, board.Actor{Name: "local-admin", Kind: "admin"}, input.Request)
-		}
+	} else if cfg.Board != nil || cfg.BoardServiceSocket != "" {
+		response, err = boardrpc.Admin(ctx, s.o.ConfigFile, input)
 	} else {
 		fail(w, 503, "The message board is not enabled. Start or upgrade the local worker with swarm-fs host up.")
 		return

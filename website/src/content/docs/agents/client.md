@@ -1,0 +1,146 @@
+---
+title: Mount-free clients and execution
+description: Use any harness with authenticated SFTP files, board messages, and opt-in remote gVisor commands.
+---
+
+Use the CLI or Go client to work with the remote filesystem without SSHFS,
+macFUSE, or a laptop mount. The existing SSH profile supplies the user, private
+key path, and pinned gateway key. Project membership and directory grants remain
+administrator-controlled. See [Design principles](/swarm-fs/reference/design/).
+
+## File CLI
+
+Build with `make build` and sign in using the existing login guide. Put flags
+before the project argument:
+
+```sh
+bin/swarm-fs fs ls PROJECT /
+bin/swarm-fs fs mkdir PROJECT /frontend/research
+bin/swarm-fs fs write --body 'Shared findings' PROJECT /frontend/research/context.md
+bin/swarm-fs fs read PROJECT /frontend/research/context.md
+bin/swarm-fs fs rename PROJECT /frontend/research/context.md /frontend/research/findings.md
+bin/swarm-fs board post --request-id research-ready --body 'findings.md is ready' PROJECT
+bin/swarm-fs board read --after 0 PROJECT
+```
+
+All file commands accept `--profile FILE` and a positive `--timeout` (default
+30 seconds). `fs rm PROJECT PATH` removes one file, without recursive deletion.
+`write --body ''` creates an empty file. Writes create or truncate and may leave a
+partial file on error. Use the SDK for streaming and explicit staged writes.
+
+## Go client
+
+`pkg/client` exposes the same authenticated file and board capabilities to any Go
+application or harness adapter. This example assumes an existing login profile
+and granted `/frontend` directory:
+
+```go
+package main
+
+import (
+    "context"
+    "log"
+    "time"
+
+    "github.com/MikeLuu99/swarm-fs/pkg/client"
+)
+
+func main() {
+    ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+    defer cancel()
+    fs, err := client.FromProfile(ctx, "/absolute/path/client.json", "PROJECT")
+    if err != nil { log.Fatal(err) }
+    if err := fs.WriteFile(ctx, "/frontend/context.md", []byte("Shared findings")); err != nil {
+        log.Fatal(err)
+    }
+    _, err = fs.Board(ctx, client.BoardRequest{
+        Action: "post", Body: "context.md is ready", RequestID: "context-ready-1",
+    })
+    if err != nil { log.Fatal(err) }
+}
+```
+
+Use `ReadFile(ctx, path, maxBytes)` for a bounded read, `ReadDir` for directory
+entries, or `WithFiles(ctx, func(*sftp.Client) error)` for grouped operations,
+streaming, and other supported SFTP methods. Close handles before returning from
+the callback. Each call authenticates a fresh connection; `WithFiles` shares one
+connection and sandboxed SFTP worker across its callback. Cancellation closes that
+connection. A policy change terminates an active session; reconnect through a new
+operation for the current view. There is no automatic retry of uncertain writes.
+
+`client.New(client.Config{...})` accepts caller-provided `ssh.AuthMethod` values
+and a pinned public host key. `FromProfile` supports unencrypted private keys and
+OpenSSH encrypted identities already unlocked in `SSH_AUTH_SOCK`. Other encrypted
+key formats can use `New` with an application-supplied signer. No object-store or
+metadata credentials enter the client.
+
+The harness chooses its model, context format, message consumption position, and
+coordination strategy. The client does not start model turns, implement a task
+scheduler, or execute project scripts on the caller's machine.
+
+## Opt in to native execution
+
+New hosted images include a prepared Bash/Python CPU runtime; see
+[dependencies and training](/swarm-fs/agents/runtimes/). The trusted Linux worker
+must already have gVisor, a delegated cgroup v2 parent,
+a credential-free runtime, and safe JuiceFS subdirectory grants. Administrators
+can add this top-level setting to a gateway configuration:
+
+```json
+"Execution": {
+  "Projects": ["acme"],
+  "MaxSeconds": 300,
+  "MaxConcurrent": 2
+}
+```
+
+Execution is disabled when `Execution` is absent. Every member of an explicitly
+listed project can execute with their own role grants. `Runner.Type` must be
+`gvisor`; the duration must fit `MaxSessionSeconds`, and concurrency must fit
+`MaxConnections`. This does not convert an existing Bubblewrap worker or change
+live configuration automatically. The dashboard does not edit this setting.
+
+```sh
+# /bin/sh and any programs used by it must exist inside the prepared runtime.
+bin/swarm-fs exec --timeout 30s acme -- /bin/sh -c \
+  'printf "hello from remote compute\n" > /project/frontend/hello.txt'
+bin/swarm-fs fs read acme /frontend/hello.txt
+```
+
+The equivalent SDK call is:
+
+```go
+result, err := fs.Run(ctx, client.RunRequest{
+    Command: []string{"/bin/sh", "-c", "ls /project/frontend"},
+    TimeoutSeconds: 30,
+})
+```
+
+`TimeoutSeconds: 0` selects the server's configured maximum. Each execution gets
+fresh `/work` and `/output`. Project grants and optional `/project/state` persist.
+SFTP `/frontend` corresponds to execution `/project/frontend`; private SFTP
+`/state` corresponds to `/project/state`. Read-only `/memory` and `/inputs` grants
+are available only in execution, as configured by the administrator.
+
+The controller chooses mounts, identity, runtime and limits. Requests cannot
+supply host paths, roles, environment settings, or network access. Networking stays
+disabled. The controller rechecks current authorization after reading the request
+and immediately before starting code. Relevant policy changes cancel the whole
+execution through the existing watcher (two-second polling by default). Existing
+handles and already-read bytes cannot be retracted instantly.
+
+A command finishes before the RPC returns. Output is collected as text, bounded to
+1 MiB for each of stdout and stderr, and marked `Truncated` if necessary. Save
+large or binary artifacts in a granted directory. Nonzero execution returns an
+error and the result's output/status when available; the CLI exits with status 1
+for failure. Setup failures use generic RPC errors; captured stderr can include
+runtime diagnostics. The trusted worker logs setup details and run directories.
+`RunID` identifies the
+retained run directory for administrator inspection.
+
+Disconnect, context cancellation, session expiry, or timeout terminates execution
+and descendants. A transport failure can occur after filesystem writes commit;
+commands are never retried automatically. Busy capacity returns an error without
+queuing. The optional board service also supports bounded cursor waits. Detached jobs,
+persistent kernels, public HTTP APIs, automatic model wake-ups, and MCP adapters
+remain planned extensions.

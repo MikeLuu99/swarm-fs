@@ -1,0 +1,5 @@
+# NumPy CPU wheels for CPython 3.12, Linux arm64 and amd64.
+# Hashes from https://pypi.org/pypi/numpy/2.5.5/json.
+numpy==2.5.5 \
+    --hash=sha256:a0750f2156d53446caca85663d0b65d67214e1664b9050454a731ea1418d176a \
+    --hash=sha256:704d819265e5d1064d932968e9ee85fff2103ccc78c05b878c06943ba27b8507

@@ -4,6 +4,10 @@ title: Stateful agents
 
 An agent's identity, filesystem state, and compute session have separate lifetimes. The controller authenticates the identity. JuiceFS keeps the files. You can recreate a sandbox after it exits. This follows the workspace/compute separation in [Hello's JuiceFS case study](https://juicefs.com/en/blog/user-stories/hello-builds-stateful-ai-workspace-with-juicefs).
 
+Directory layouts, memory filenames, and the bounded exercises below are application
+conventions. Harnesses can choose their own formats and coordination model; see
+[the composable design](/swarm-fs/reference/design/).
+
 ## State and compute lifetimes
 
 ```mermaid
@@ -86,6 +90,12 @@ Live board storage stays on the worker's local disk, even though agent checkpoin
 See the [recorded development exercise](/swarm-fs/agents/validation/) for that three-agent exercise’s outcome, including its early halt.
 
 ## OpenCode HY4 validation
+
+The subsequent [decoupled-board integration check](/swarm-fs/agents/board/#free-model-integration-check)
+used two HY4 identities and four fresh sessions with gVisor workers on the same
+Neon/R2 storage stack. It verified checkpoint recovery while messaging was down,
+then completion after restarting only the board. The clean trial stopped after
+197 seconds and 23 agent tool calls within its fixed eight-minute deadline.
 
 On November 28, 2026, OpenCode 1.19.5 used `opencode-go/hy4-flash-free` against the existing Neon/PostgreSQL and Cloudflare R2 development filesystem. A dedicated identity received read-only inputs, a writable workspace, and private persistent state. A private MCP adapter forwarded bounded file operations through authenticated SFTP; this is a development validation adapter, not a released SDK.
 

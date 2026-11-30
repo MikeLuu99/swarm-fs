@@ -5,12 +5,15 @@ description: Architecture, role grants, and the enforcement boundary in swarm-fs
 
 swarm-fs separates the **trusted controller** from the **filesystem backend**. The controller authenticates users, resolves roles, and creates each process's mount namespace. JuiceFS runs as an external executable. Upstream maintainers maintain its source and storage engines.
 
+See [Design principles](/swarm-fs/reference/design/) for harness independence,
+shared context, and the storage/compute lifecycle.
+
 ## Architecture
 
 ```mermaid
 flowchart TB
   accTitle: swarm-fs architecture and trust boundary
-  accDescr: A client reaches the trusted SSH gateway. The gateway starts a role-scoped SFTP worker inside gVisor. Filesystem requests use the host JuiceFS client, which alone connects to PostgreSQL and R2. Board requests go to local SQLite.
+  accDescr: A client reaches the trusted SSH gateway. The gateway starts a role-scoped SFTP worker inside gVisor. Filesystem requests use the host JuiceFS client, which alone connects to PostgreSQL and R2. Board requests use an independent optional service over a private Unix socket.
   Client["Developer or agent: CLI and SSHFS"] -->|SSH with pinned host key| Gateway
   subgraph Worker["Trusted Linux worker"]
     Policy["Approved keys, memberships and roles"] --> Gateway["SSH gateway: authenticate and authorize"]
@@ -20,7 +23,8 @@ flowchart TB
     end
     Runner --> Files
     View -->|Filesystem I/O| JuiceFS["Host JuiceFS mount and read cache"]
-    Gateway -->|Authorized board RPC| Board[("Local SQLite message board")]
+    Gateway -->|Authenticated private RPC| Board["Optional board process"]
+    Board --> DB[("Local SQLite message history")]
   end
   JuiceFS -->|Metadata| Postgres[("PostgreSQL / Neon")]
   JuiceFS -->|File blocks| R2[("Cloudflare R2")]
@@ -90,7 +94,8 @@ This repository contains the controller and runner. The code invokes an external
 
 ## What is not implemented
 
-- Remote execution APIs, SDK/MCP tools, browser SSO, and delegated administration.
+- HTTP APIs, MCP adapters, browser SSO, and delegated administration. The Go client
+  and opt-in synchronous SSH execution are described in [mount-free clients](/swarm-fs/agents/client/).
 - Direct S3 access through an RBAC-aware endpoint.
 - Per-file audit history. Session logs record the developer, project, public-key fingerprint, run directory, and execution failures. They do not record a per-file trail.
 - POSIX parity with a native JuiceFS mount. See [filesystem semantics](/swarm-fs/reference/filesystem-semantics/).
