@@ -78,8 +78,11 @@ func TestBoardUsesAuthenticatedProjectAndAuthor(t *testing.T) {
 }
 
 func TestGatewayChecksAuthorizationBeforeNewRequests(t *testing.T) {
-	for _, command := range []string{"board", "sftp", "sftp-views", "watch-access"} {
+	for _, command := range []string{"board", "sftp", "sftp-views", "watch-access", "run"} {
 		for _, change := range []string{"key", "membership", "role", "invalid policy"} {
+			if command == "board" && change == "role" {
+				continue
+			} // Filesystem grants do not authorize messages.
 			t.Run(command+"/"+change, func(t *testing.T) {
 				f := newGatewayFixture(t)
 				// No poll can rescue a request-level authorization failure.
@@ -120,6 +123,9 @@ func TestGatewayChecksAuthorizationBeforeNewRequests(t *testing.T) {
 				}
 				if strings.HasPrefix(command, "sftp") {
 					err = session.RequestSubsystem(command)
+				} else if command == "run" {
+					session.Stdin = strings.NewReader(`{"Command":["/bin/sh"]}`)
+					_, err = session.Output("run")
 				} else if command == "watch-access" {
 					err = session.Start(command)
 				} else {

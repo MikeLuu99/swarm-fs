@@ -34,8 +34,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/MikeLuu99/swarm-fs/internal/board"
 	"github.com/MikeLuu99/swarm-fs/internal/gateway"
+	"github.com/MikeLuu99/swarm-fs/pkg/protocol"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
@@ -195,27 +195,27 @@ func Projects(ctx context.Context, p Profile, stderr io.Writer) ([]string, error
 
 // Board uses the existing pinned SSH identity. The server derives the author
 // and project membership; the JSON request cannot select either identity.
-func Board(ctx context.Context, p Profile, project string, request board.Request, stderr io.Writer) (board.Response, error) {
+func Board(ctx context.Context, p Profile, project string, request protocol.BoardRequest, stderr io.Writer) (protocol.BoardResponse, error) {
 	if !identifier.MatchString(project) {
-		return board.Response{}, fmt.Errorf("invalid project")
+		return protocol.BoardResponse{}, fmt.Errorf("invalid project")
 	}
 	file, cleanup, err := sshConfig(p)
 	if err != nil {
-		return board.Response{}, err
+		return protocol.BoardResponse{}, err
 	}
 	defer cleanup()
 	data, err := json.Marshal(request)
 	if err != nil {
-		return board.Response{}, err
+		return protocol.BoardResponse{}, err
 	}
 	cmd := exec.CommandContext(ctx, "ssh", "-F", file, "-l", p.User+"+"+project, "anton-fs", "board")
 	cmd.Stdin = bytes.NewReader(data)
 	cmd.Stderr = stderr
 	output, err := cmd.Output()
 	if err != nil {
-		return board.Response{}, fmt.Errorf("board RPC failed: %w", err)
+		return protocol.BoardResponse{}, fmt.Errorf("board RPC failed: %w", err)
 	}
-	var response board.Response
+	var response protocol.BoardResponse
 	if err := json.Unmarshal(output, &response); err != nil {
 		return response, fmt.Errorf("invalid board response")
 	}

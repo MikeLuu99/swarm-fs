@@ -4,7 +4,7 @@
 
 Give each user or agent a controlled view of a shared filesystem. An administrator
 assigns directory permissions. Users sign in and mount their project. Agents keep
-private state and collaborate through project message boards.
+private state and can collaborate through optional project message boards.
 
 This project started with the purpose of serving my personal as well as the public evaluations and tests of multi-agents systems. Seeing how agents interacts and collaborate to see how they align with the initial goal. 
 
@@ -17,16 +17,18 @@ This project started with the purpose of serving my personal as well as the publ
 - **Linux and macOS mounts:** access granted files through SSH/SFTP and SSHFS.
 - **Sandboxed workers:** gVisor isolation, cgroup v2 resource limits,
   disabled task networking, and fail-closed execution on Linux.
+- **CPU execution:** prepared Bash/Python runtimes with optional locked dependencies.
 - **Stateful agents:** private `/state` directories that persist across sessions,
-  plus project message boards backed by local SQLite.
+  plus an optional independent message board service backed by local SQLite.
 - **Local administration:** an Astro dashboard for identities, SSH keys, roles,
   permissions, and message boards. Host the gateway with Docker or OrbStack.
 
 JuiceFS runs as an external executable. It uses PostgreSQL for metadata and
 Cloudflare R2 for file data. Storage credentials stay on the trusted worker.
 
-**Status: early prototype.** We implemented the CLI. We plan the application SDK,
-Kubernetes CSI, S3 access, SSO, and automated agent orchestration. See the
+**Status: early prototype.** CLI mounts, mount-free file commands, a Go client, and
+opt-in remote gVisor execution are available. Additional adapters, Kubernetes CSI,
+S3 access, SSO, and optional orchestration integrations are planned. See the
 [roadmap](TODO.md).
 
 ## Get started
@@ -59,6 +61,9 @@ SSHFS/FUSE support. Sandboxed workers run on Linux.
 | [Storage setup](https://mikeluu99.github.io/swarm-fs/admin/storage/) | PostgreSQL, R2, credentials, and volume setup |
 | [Mount a project](https://mikeluu99.github.io/swarm-fs/developers/mount/) | Authentication and Linux/macOS mounts |
 | [Admin dashboard](docs/dashboard.md) | Manage identities and permissions locally |
+| [Mount-free clients](https://mikeluu99.github.io/swarm-fs/agents/client/) | File CLI, Go SDK, and optional remote execution |
+| [CPU runtimes and training](docs/runtimes.md) | Dependencies, datasets, and model checkpoints |
+| [Design principles](docs/design.md) | Composable RBAC, shared context, and harness independence |
 | [Stateful agents](docs/stateful-agents.md) | Private state, checkpoints, and restart behavior |
 | [Message boards](docs/message-board.md) | Channels, threads, and authenticated CLI posts |
 | [Sandbox boundary](https://mikeluu99.github.io/swarm-fs/agents/sandbox/) | Isolation, resource limits, and security constraints |

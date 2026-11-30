@@ -27,9 +27,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 
-	"github.com/MikeLuu99/swarm-fs/internal/board"
+	"github.com/MikeLuu99/swarm-fs/internal/boardconfig"
+	"github.com/MikeLuu99/swarm-fs/internal/boardrpc"
+	"github.com/MikeLuu99/swarm-fs/internal/identity"
 	"github.com/MikeLuu99/swarm-fs/pkg/sandbox"
 
 	"golang.org/x/crypto/ssh"
@@ -38,23 +39,32 @@ import (
 var identifier = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 
 // Config is administrator-owned. User project memberships select roles from
-// Projects; a remote client never supplies a Policy, role, path, or command.
+// Projects; a remote client never supplies a Policy, role, or host path.
 type Config struct {
-	Listen            string
-	HostKeyFile       string
-	WorkerExecutable  string
-	MaxSessionSeconds int
-	MaxConnections    int
-	Runner            sandbox.RunnerConfig
-	Users             map[string]User
-	Projects          map[string]sandbox.Policy
-	Board             *board.Config `json:",omitempty"`
+	Listen             string
+	HostKeyFile        string
+	WorkerExecutable   string
+	MaxSessionSeconds  int
+	MaxConnections     int
+	Runner             sandbox.RunnerConfig
+	Users              map[string]User
+	Projects           map[string]sandbox.Policy
+	BoardEnabled       *bool               `json:",omitempty"`
+	BoardServiceSocket string              `json:",omitempty"`
+	Board              *boardconfig.Config `json:",omitempty"`
+	Execution          *ExecutionConfig    `json:",omitempty"`
 }
 
-type User struct {
-	PublicKeys []string
-	Projects   map[string][]string
+// ExecutionConfig explicitly enables native code for members of named projects.
+// Filesystem access alone does not enable execution. Busy requests are refused;
+// scheduling and retries belong to the caller.
+type ExecutionConfig struct {
+	Projects      []string
+	MaxSeconds    int
+	MaxConcurrent int
 }
+
+type User = identity.User
 
 // AccessView describes this authenticated connection's effective policy. The
 // digest is a cache namespace, not a credential or a source of additional grants.
@@ -97,19 +107,32 @@ func DecodeConfig(data []byte) (*Config, error) {
 	if cfg.Listen == "" || cfg.MaxSessionSeconds < 1 || cfg.MaxSessionSeconds > 86400 || cfg.MaxConnections < 1 || cfg.MaxConnections > 4096 {
 		return nil, fmt.Errorf("listen address, session lifetime (1..86400 seconds), and connection limit (1..4096) required")
 	}
-	if cfg.Board != nil {
-		if err := cfg.Board.Validate(); err != nil {
-			return nil, err
+	if e := cfg.Execution; e != nil {
+		if cfg.Runner.Type != "gvisor" || e.MaxSeconds < 1 || e.MaxSeconds > cfg.MaxSessionSeconds || e.MaxConcurrent < 1 || e.MaxConcurrent > cfg.MaxConnections || len(e.Projects) == 0 {
+			return nil, fmt.Errorf("execution requires gvisor, a session-bounded duration, concurrency within the connection limit, and explicit projects")
 		}
-		for _, project := range cfg.Projects {
-			for _, root := range []string{project.Root, project.RunsRoot, project.RuntimeRoot, project.StateRoot} {
-				if root == "" {
-					continue
-				}
-				if root == cfg.Board.Directory || strings.HasPrefix(cfg.Board.Directory, strings.TrimSuffix(root, "/")+"/") || strings.HasPrefix(root, cfg.Board.Directory+"/") {
-					return nil, fmt.Errorf("board storage must be separate from project data, runs, and runtimes")
-				}
+		seen := map[string]bool{}
+		for _, project := range e.Projects {
+			if _, ok := cfg.Projects[project]; !ok || seen[project] {
+				return nil, fmt.Errorf("execution requires unique existing projects")
 			}
+			seen[project] = true
+		}
+	}
+	if cfg.BoardServiceSocket != "" && (!filepath.IsAbs(cfg.BoardServiceSocket) || filepath.Clean(cfg.BoardServiceSocket) != cfg.BoardServiceSocket || cfg.BoardServiceSocket == "/") {
+		return nil, fmt.Errorf("invalid board service socket")
+	}
+	if cfg.Board != nil {
+		var roots []string
+		for _, project := range cfg.Projects {
+			roots = append(roots, project.Root, project.RunsRoot, project.RuntimeRoot, project.StateRoot)
+		}
+		socket := cfg.BoardServiceSocket
+		if socket == "" {
+			socket = boardrpc.DefaultSocket
+		}
+		if err := boardconfig.ValidateRoots(*cfg.Board, socket, roots); err != nil {
+			return nil, err
 		}
 	}
 	for project, p := range cfg.Projects {
@@ -143,39 +166,38 @@ func DecodeConfig(data []byte) (*Config, error) {
 
 // ParsePublicKey accepts exactly one ordinary key, without authorized_keys
 // options or certificates. This prototype uses explicit administrator-approved keys.
-func ParsePublicKey(line string) (ssh.PublicKey, error) {
-	key, _, options, rest, err := ssh.ParseAuthorizedKey([]byte(line))
+func ParsePublicKey(line string) (ssh.PublicKey, error) { return identity.ParsePublicKey(line) }
+
+// ReadFilesystemConfig isolates the optional board section before filesystem
+// validation. Management writes still use strict DecodeConfig. Invalid overall
+// JSON or identity/filesystem settings always fail closed.
+func ReadFilesystemConfig(file string) (*Config, error) {
+	data, err := os.ReadFile(file)
 	if err != nil {
 		return nil, err
 	}
-	if len(options) != 0 || len(bytes.TrimSpace(rest)) != 0 {
-		return nil, fmt.Errorf("expected one public key without options")
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return nil, err
 	}
-	if _, ok := key.(*ssh.Certificate); ok {
-		return nil, fmt.Errorf("SSH certificates are not supported yet")
+	delete(fields, "Board")
+	delete(fields, "BoardServiceSocket")
+	delete(fields, "BoardEnabled")
+	data, err = json.Marshal(fields)
+	if err != nil {
+		return nil, err
 	}
-	return key, nil
+	return DecodeConfig(data)
 }
 
 func (c *Config) authorize(login string, key ssh.PublicKey) (access, error) {
-	name, project, selected := strings.Cut(login, "+")
-	if !identifier.MatchString(name) || (selected && !identifier.MatchString(project)) {
-		return access{}, os.ErrPermission
+	principal, err := identity.Authorize(c.Users, login, key)
+	if err != nil {
+		return access{}, err
 	}
-	user, ok := c.Users[name]
-	if !ok {
-		return access{}, os.ErrPermission
-	}
-	approved := false
-	for _, line := range user.PublicKeys {
-		k, err := ParsePublicKey(line)
-		if err == nil && bytes.Equal(k.Marshal(), key.Marshal()) {
-			approved = true
-		}
-	}
-	if !approved {
-		return access{}, os.ErrPermission
-	}
+	name, project := principal.User, principal.Project
+	selected := project != ""
+	user := c.Users[name]
 	a := access{user: name, project: project}
 	if selected {
 		roles := user.Projects[project]
@@ -188,13 +210,13 @@ func (c *Config) authorize(login string, key ssh.PublicKey) (access, error) {
 	}
 	// Detect key, membership, policy, worker, or lifetime changes during a session.
 	data, err := json.Marshal(struct {
-		User     User
-		Policy   sandbox.Policy
-		Worker   string
-		Lifetime int
-		Board    *board.Config
-		Runner   sandbox.RunnerConfig
-	}{user, a.policy, c.WorkerExecutable, c.MaxSessionSeconds, c.Board, c.Runner})
+		User      User
+		Policy    sandbox.Policy
+		Worker    string
+		Lifetime  int
+		Runner    sandbox.RunnerConfig
+		Execution *ExecutionConfig
+	}{user, a.policy, c.WorkerExecutable, c.MaxSessionSeconds, c.Runner, c.Execution})
 	if err != nil {
 		return access{}, errors.New("cannot resolve access policy")
 	}

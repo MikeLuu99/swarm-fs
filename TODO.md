@@ -6,7 +6,7 @@ This is a proposed milestone order, not a dated delivery commitment.
 | Milestone | Connection method | User experience | Current status |
 | --- | --- | --- | --- |
 | 1 — current | **swarm-fs CLI** | A local filesystem for your application. | Prototype implemented on Linux and macOS through SSH/SFTP + SSHFS. |
-| 2 | **swarm-fs SDK** | Read files directly from your application. | Planned; no public application SDK/API yet. |
+| 2 | **swarm-fs SDK** | Read files directly from your application. | Go SDK over SSH/SFTP; HTTP API and further adapters planned. |
 | 3 | **Kubernetes CSI** | Persistent volumes for your cluster. | Planned; no anton-fs CSI integration yet. |
 | 4 | **S3 API** | Connect with your SDK or the AWS CLI. | Planned; no RBAC-aware S3 endpoint yet. |
 
@@ -27,8 +27,8 @@ This is a proposed milestone order, not a dated delivery commitment.
 
 ## Milestone 1.1: Caching and performance — in progress
 
-Caching applies across the four connection methods. Deliver the worker read-cache
-milestone before the SDK; evaluate client and multi-worker caching later. See the
+Caching applies across the four connection methods. The worker read cache is implemented; measure workloads alongside SDK development
+and evaluate client and multi-worker caching later. See the
 [caching design and Archil research](website/src/content/docs/reference/caching.md).
 
 - [ ] C1: Benchmark cold/warm repository reads, agent handoffs, and training data;
@@ -46,16 +46,26 @@ milestone before the SDK; evaluate client and multi-worker caching later. See th
 - [ ] C5: Evaluate shared caching across workers only after measurements justify
   the cost; assess replicated writeback durability separately.
 
-## Milestone 2: Application and agent SDK
+## Milestone 2: Application and agent SDK — in progress
 
-- [ ] Add an authenticated file API that derives project roles from the caller.
-- [ ] Provide an SDK for file reads and listings, followed by role-authorized
-  writes and other supported file operations.
-- [ ] Support delegated agent identities and scoped, revocable credentials.
-- [ ] Add agent framework/MCP adapters over this access path. These are SDK
-  integrations, not a fifth filesystem connection method.
-- [ ] Keep command execution inside the worker's sandbox boundary; file access
-  must not require a local mount or macFUSE on the application's machine.
+Follow the [composable design](website/src/content/docs/reference/design.md): shared storage and current
+RBAC are core; harness memory formats, task scheduling, and review workflows are
+application choices. Agents do not need a laptop mount.
+
+- [x] Reusable Go client for scoped SFTP files and authenticated board RPC, using
+  existing SSH identities; grouped file operations avoid a session per request.
+- [x] Mount-free file CLI and opt-in synchronous remote gVisor execution, with
+  policy rechecks, bounded concurrency, and cancellation on disconnect/revocation.
+- [x] Independent optional board process, private service API, cursor waits, and
+  current messaging authorization; board changes/outages do not revoke file views.
+- [ ] Optional durable per-consumer acknowledgments and richer subscriptions.
+- [ ] **Next:** add one thin MCP/framework adapter over the same client; keep orchestration
+  and model calls independent of the filesystem service.
+- [ ] Add HTTP access and additional language SDKs when integration needs justify
+  another transport. Preserve the same policy and filesystem semantics.
+- [ ] Delegated identities and scoped, revocable credentials beyond approved SSH keys.
+- [ ] Benchmark grouped client calls, cold/warm reads, and execution startup.
+- [ ] Durable execution queues and persistent task compute as optional extensions.
 
 ## Milestone 3: Kubernetes CSI
 
@@ -93,8 +103,11 @@ milestone before the SDK; evaluate client and multi-worker caching later. See th
 - [ ] SSO, delegated administrators, and remotely shared administration.
 - [x] Project message boards: channels, threads, authenticated authors, local SQLite, cursors, and retry-safe posts.
 - [x] Optional persistent private agent state, preserved across new sandbox sessions.
-- [ ] Automated agent orchestration, file conflict resolution, and review/merge workflows.
-- [ ] Remote sandboxed execution with prepared dependency environments.
+- [ ] Optional orchestration integrations, file conflict coordination, and review/merge workflows.
+- [x] Opt-in synchronous remote gVisor execution using prepared runtimes.
+- [x] Prepared Bash/Python CPU runtimes, build-time hashed dependencies, and runtime provenance.
+- [x] CPU training/resume example with scoped datasets/results and fresh-mount persistence validation.
+- [ ] Optional detached/persistent execution, GPU integration, and automated dependency builds.
 - [x] gVisor OCI runner, shared JuiceFS grants, lifecycle tests, and local latency comparison.
 - [ ] Validate gVisor on production worker hardware and benchmark Neon/R2 workloads; assess shared-mount syscall compatibility.
 

@@ -28,9 +28,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
-
-	"github.com/MikeLuu99/swarm-fs/internal/board"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -44,10 +43,11 @@ type Server struct {
 	CgroupParent string
 	PollInterval time.Duration
 	Log          *log.Logger
+	executions   *executionSlots
 }
 
 func (s Server) readConfig() (*Config, error) {
-	cfg, err := ReadConfig(s.ConfigFile)
+	cfg, err := ReadFilesystemConfig(s.ConfigFile)
 	if err != nil {
 		return nil, err
 	}
@@ -83,6 +83,7 @@ func (s Server) Serve(ctx context.Context, listener net.Listener) error {
 	if s.Log == nil {
 		s.Log = log.New(io.Discard, "", 0)
 	}
+	s.executions = &executionSlots{}
 	stop := context.AfterFunc(ctx, func() { _ = listener.Close() })
 	defer stop()
 	slots := make(chan struct{}, cfg.MaxConnections)
@@ -153,6 +154,7 @@ func (s Server) connection(parent context.Context, raw net.Conn, signer ssh.Sign
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
+	var filesystemBound atomic.Bool
 	go ssh.DiscardRequests(requests) // Reject forwarding and other global requests.
 	go func() {
 		ticker := time.NewTicker(s.PollInterval)
@@ -169,7 +171,7 @@ func (s Server) connection(parent context.Context, raw net.Conn, signer ssh.Sign
 					return
 				}
 				next, err := current.authorize(conn.User(), key)
-				if err != nil || next.revision != a.revision {
+				if err != nil || (filesystemBound.Load() && next.revision != a.revision) || current.MaxSessionSeconds != cfg.MaxSessionSeconds {
 					s.Log.Printf("mount authorization changed user=%s project=%s; revoking session", a.user, a.project)
 					cancel()
 					return
@@ -196,7 +198,7 @@ func (s Server) connection(parent context.Context, raw net.Conn, signer ssh.Sign
 		go func() {
 			defer sessions.Done()
 			defer func() { _ = ch.Close() }()
-			s.session(ctx, a, key, ch, reqs)
+			s.session(ctx, a, key, ch, reqs, &filesystemBound)
 		}()
 	}
 	cancel()
@@ -220,7 +222,24 @@ func (s Server) sessionConfig(a access, key ssh.PublicKey) (*Config, error) {
 	return cfg, nil
 }
 
-func (s Server) session(ctx context.Context, a access, key ssh.PublicKey, ch ssh.Channel, requests <-chan *ssh.Request) {
+// sessionIdentity checks current shared identity/membership without binding a
+// board request to the filesystem view's revision.
+func (s Server) sessionIdentity(a access, key ssh.PublicKey) (*Config, error) {
+	cfg, err := s.readConfig()
+	if err != nil {
+		return nil, os.ErrPermission
+	}
+	login := a.user
+	if a.project != "" {
+		login += "+" + a.project
+	}
+	if _, err := cfg.authorize(login, key); err != nil {
+		return nil, os.ErrPermission
+	}
+	return cfg, nil
+}
+
+func (s Server) session(ctx context.Context, a access, key ssh.PublicKey, ch ssh.Channel, requests <-chan *ssh.Request, filesystemBound *atomic.Bool) {
 	for req := range requests {
 		var payload struct{ Value string }
 		if err := ssh.Unmarshal(req.Payload, &payload); err != nil {
@@ -229,12 +248,23 @@ func (s Server) session(ctx context.Context, a access, key ssh.PublicKey, ch ssh
 			}
 			continue
 		}
-		cfg, err := s.sessionConfig(a, key)
+		cfg, err := s.sessionIdentity(a, key)
+		fileRequest := (req.Type == "subsystem" && (payload.Value == "sftp" || payload.Value == "sftp-views")) || (req.Type == "exec" && (payload.Value == "run" || payload.Value == "watch-access" || payload.Value == "projects"))
+		if fileRequest {
+			filesystemBound.Store(true)
+			cfg, err = s.sessionConfig(a, key)
+		}
 		if err != nil || ctx.Err() != nil {
 			_ = req.Reply(false, nil)
 			return
 		}
 		switch {
+		case req.Type == "exec" && payload.Value == "run" && a.project != "":
+			if err := req.Reply(true, nil); err != nil {
+				return
+			}
+			s.execute(ctx, a, key, ch)
+			return
 		case req.Type == "exec" && payload.Value == "watch-access" && a.project != "":
 			if err := req.Reply(true, nil); err != nil {
 				return
@@ -250,42 +280,7 @@ func (s Server) session(ctx context.Context, a access, key ssh.PublicKey, ch ssh
 			if err := req.Reply(true, nil); err != nil {
 				return
 			}
-			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			defer cancel()
-			stop := context.AfterFunc(ctx, func() { _ = ch.Close() })
-			defer stop()
-			var request board.Request
-			var response board.Response
-			var err error
-			if cfg.Board == nil {
-				response.Error = "The message board is not enabled on this worker."
-			} else if err = board.Decode(ch, &request); err != nil {
-				response.Error = "Invalid bounded board request."
-			} else {
-				// A client can hold a command open while streaming its body.
-				// Recheck after decoding, before opening SQLite or applying it.
-				cfg, authErr := s.sessionConfig(a, key)
-				if authErr != nil || ctx.Err() != nil {
-					sendExit(ch, os.ErrPermission)
-					return
-				}
-				var store *board.Store
-				store, err = board.Open(ctx, *cfg.Board)
-				if err != nil {
-					response.Error = "Board storage is unavailable; contact the administrator."
-				} else {
-					defer func() { _ = store.Close() }()
-					response, err = store.Handle(ctx, a.project, board.Actor{Name: a.user, Kind: "identity"}, request)
-					if err != nil {
-						response.Error = "Board request failed; check its fields and retry with the same request ID."
-						if errors.Is(err, board.ErrConflict) {
-							response.Error = board.ErrConflict.Error()
-						}
-					}
-				}
-			}
-			encodeErr := json.NewEncoder(ch).Encode(response)
-			sendExit(ch, encodeErr)
+			s.board(ctx, a, key, ch)
 			return
 		case req.Type == "exec" && payload.Value == "projects" && a.project == "":
 			if err := req.Reply(true, nil); err != nil {

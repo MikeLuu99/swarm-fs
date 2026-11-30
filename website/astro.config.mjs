@@ -55,8 +55,10 @@ export default defineConfig({
 					label: 'Agents',
 					items: [
 						{ slug: 'agents/run', label: 'Run an agent' },
+						{ slug: 'agents/client', label: 'Mount-free clients and execution' },
+						{ slug: 'agents/runtimes', label: 'CPU runtimes and training' },
 						{ slug: 'agents/stateful', label: 'Persistent agent state' },
-						{ slug: 'agents/board', label: 'Project message boards' },
+						{ slug: 'agents/board', label: 'Optional message board' },
 						{ slug: 'agents/validation', label: 'Collaboration validation' },
 						{ slug: 'agents/sandbox', label: 'Sandbox boundary' },
 					],

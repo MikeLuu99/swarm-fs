@@ -55,4 +55,4 @@ File tools and MCP subprocesses should run through the same `Runner`. Direct fil
 
 ## What is planned
 
-Remote execution APIs, SDK/MCP adapters, delegated agent identities, prepared dependency environments, are future work. The launcher does not watch for policy changes. To revoke its grants, terminate affected runs and prepare new specifications. The mount gateway watches its authorization configuration and cancels affected mount sessions automatically.
+The [mount-free Go client and opt-in remote gVisor execution](/swarm-fs/agents/client/) use the authenticated gateway. MCP adapters, delegated agent identities, and detached/persistent execution remain planned. [Prepared CPU runtimes](/swarm-fs/agents/runtimes/) supply Bash/Python and build-time locked dependencies. The launcher does not watch for policy changes. To revoke its grants, terminate affected runs and prepare new specifications. The mount gateway watches its authorization configuration and cancels affected mount sessions automatically.

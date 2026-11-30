@@ -1,3 +1,4 @@
+ARG RUNTIME_BASE_IMAGE=python:3.12-slim-bookworm
 FROM golang:1.26-bookworm AS build
 
 # Pinned upstream source, downloaded only inside the build stage. Keep S3,
@@ -35,7 +36,18 @@ WORKDIR /opt/anton-fs
 ENTRYPOINT ["bash", "/opt/anton-fs/storage.sh"]
 CMD ["check", "/run/anton-fs/storage.env"]
 
+# Dependencies are prepared once at image build time. This root has no storage
+# tools, host policy, cloud credentials, or worker cache.
+FROM ${RUNTIME_BASE_IMAGE} AS cpu-runtime
+ARG RUNTIME_BASE_IMAGE
+ARG RUNTIME_REQUIREMENTS=deploy/runtime/requirements-base.lock
+COPY ${RUNTIME_REQUIREMENTS} /etc/swarm-fs/requirements.lock
+COPY deploy/runtime/setup.sh /tmp/swarm-runtime-setup.sh
+RUN RUNTIME_BASE_IMAGE="$RUNTIME_BASE_IMAGE" bash /tmp/swarm-runtime-setup.sh && rm /tmp/swarm-runtime-setup.sh
+COPY --from=build /out/anton-fs /usr/local/bin/anton-fs
+
 FROM worker-base AS hosted
+COPY --from=cpu-runtime / /srv/agent-runtime/
 RUN apt-get update && apt-get install -y --no-install-recommends jq && \
     rm -rf /var/lib/apt/lists/*
 COPY deploy/fly/entrypoint.sh /opt/anton-fs/entrypoint.sh

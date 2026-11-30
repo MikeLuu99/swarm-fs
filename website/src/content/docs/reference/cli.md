@@ -15,6 +15,8 @@ swarm-fs login --server HOST:PORT --user NAME --identity KEY --host-key HOST_KEY
 swarm-fs projects [--profile FILE]
 swarm-fs mount [--profile FILE] [--backend fskit] PROJECT LOCAL_DIRECTORY
 swarm-fs unmount LOCAL_DIRECTORY
+swarm-fs fs ls|read|write|mkdir|rename|rm [--profile FILE] PROJECT PATH
+swarm-fs exec [--profile FILE] [--timeout 30s] PROJECT -- COMMAND [ARGS...]
 swarm-fs -config policy.json -agent NAME [-timeout 5m] -- COMMAND [ARGS...]
 ```
 
@@ -100,20 +102,21 @@ swarm-fs serve --config /etc/anton-fs/gateway.json
 swarm-fs -config policy.json -agent frontend-agent -timeout 5m -- COMMAND [ARGS...]
 ```
 
-These require a prepared Linux worker. `serve` accepts project discovery and SFTP, not remote shells, arbitrary commands, forwarding, or PTYs. For the trusted task launcher, `-agent` is controller input, not authentication. The command executable must be an absolute path inside the prepared runtime.
+These require a prepared Linux worker. `serve` accepts project discovery, SFTP, board RPC, and explicitly enabled structured gVisor execution. SSH shells, unstructured command strings, forwarding, and PTYs are rejected. See [mount-free clients and execution](/swarm-fs/agents/client/). For the trusted task launcher, `-agent` is controller input, not authentication. The command executable must be an absolute path inside the prepared runtime.
 
 `sftp-worker` is an internal sandbox command. The compatible worker executable path remains `/usr/local/bin/anton-fs`.
 
-## Collaboration
+## Optional messaging
 
 ```sh
 swarm-fs board channels PROJECT
 swarm-fs board create-channel --channel builds PROJECT
 swarm-fs board post --request-id task-1-plan --body 'Plan ready' PROJECT
 swarm-fs board read --after 0 --limit 50 PROJECT
+swarm-fs board wait --after CURSOR --wait 25 PROJECT
 swarm-fs board post --reply-to 1 --request-id task-1-result --body 'DONE' PROJECT
 ```
 
-Every board command accepts `--profile FILE`. Flags go before PROJECT. Authors come from SSH authentication. See [message boards](/swarm-fs/agents/board/) and [persistent state](/swarm-fs/agents/stateful/) for deployment and bounded collaboration behavior.
+Board client commands accept `--profile FILE`. `swarm-fs board serve --config FILE` starts the independent private service; hosted deployment bundles it as a separate process. Flags go before PROJECT. Authors come from SSH authentication. See [message boards](/swarm-fs/agents/board/) and [persistent state](/swarm-fs/agents/stateful/) for deployment and bounded collaboration behavior.
 
 `host init` enables persistent worker read caching for new deployments. Older deployments opt in with `host up --cache`. See [cache settings](/swarm-fs/reference/caching/).

@@ -51,7 +51,7 @@ make build
 bin/swarm-fs serve -config "$HOME/.config/anton-fs-server/gateway.json"
 ```
 
-The service speaks SSH, not HTTP. It accepts only project discovery and SFTP. It does not provide remote shells, arbitrary commands, forwarding, PTYs, or agent forwarding. The worker uses the controller's existing POSIX access to JuiceFS. It does not impersonate a developer's host UID.
+The service speaks SSH, not HTTP. It accepts project discovery, scoped SFTP, board RPC, and explicitly enabled structured remote gVisor execution. SSH shells, unstructured command strings, forwarding, PTYs, and agent forwarding are rejected. See [mount-free clients and execution](/swarm-fs/agents/client/). The worker uses the controller's existing POSIX access to JuiceFS. It does not impersonate a developer's host UID.
 
 :::note
 The worker image also contains the gateway binary. Before you use the image as a server, provision FUSE, namespaces, and cgroup delegation. The default container command still only checks storage settings.

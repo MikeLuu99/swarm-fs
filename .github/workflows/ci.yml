@@ -67,6 +67,18 @@ jobs:
       - run: make test-linux
         env:
           SWARM_BENCHMARK_DIR: ${{ runner.temp }}/sandbox-latency
+      - name: Prepared CPU runtime and training
+        run: make test-ml-cpu
+        env:
+          SWARM_ML_RESULTS: ${{ runner.temp }}/cpu-training
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: cpu-training
+          # Synthetic metrics and image identity only; never private logs.
+          path: ${{ runner.temp }}/cpu-training/*.json
+          if-no-files-found: ignore
+          retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
