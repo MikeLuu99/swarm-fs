@@ -34,7 +34,7 @@ Neither workflow needs a separately synchronized copy of the project.
 flowchart TB
   accTitle: Composable filesystem, communication, and execution
   accDescr: Independent harnesses and human clients reach an authenticated gateway. Files use scoped SFTP workers and JuiceFS, board messages go to an independent optional process over a private Unix socket and use local SQLite, and optional native commands use temporary gVisor sandboxes with scoped server-side mounts. Applications choose their own scheduling.
-  Harness["Any agent harness"] --> Client["CLI / Go SDK / future adapters"]
+  Harness["Any agent harness"] --> Client["CLI / Go SDK / stdio MCP"]
   Human["Human: mount or client"] --> Gateway["Authenticated gateway and current policy"]
   Client --> Gateway
   Gateway --> Files["Scoped SFTP filesystem worker"]
@@ -135,10 +135,14 @@ require every user to adopt a universal task or completion model.
    board capabilities through a reusable Go client and CLI; use administrator-
    enabled gVisor execution. Group file operations to reduce SSH/session startup
    overhead. Keep existing SSH keys and pinned host authentication.
-2. **Independent messaging and thin harness adapter:** the optional board now
-   provides authorized cursor waits, separate storage, and restart/revocation
-   checks. Next add a small MCP/framework adapter over the clients. Keep model
-   calls and task scheduling in the harness.
+2. **Independent messaging and thin harness adapter:** the optional board provides
+   authorized cursor waits, separate storage, and restart/revocation checks. The
+   [stdio MCP adapter](/swarm-fs/agents/mcp/) now exposes the same client through
+   generated schemas and separate file, board, and execution tool groups. The
+   process binds one profile/project at startup, and the gateway checks current
+   authority on each operation. Model calls and scheduling remain in the harness.
+   Permission-filtered activity streams and attributed operation history are next
+   optional integrations, not prerequisites for filesystem access.
 3. **Measure and extend:** compare cold/warm file sessions and execution latency
    before introducing pools, extra transports, caching, or a durable job queue.
    Delegated credentials and additional language SDKs can extend the same boundary.

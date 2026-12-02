@@ -17,6 +17,8 @@ This project started with the purpose of serving my personal as well as the publ
 - **Linux and macOS mounts:** access granted files through SSH/SFTP and SSHFS.
 - **Sandboxed workers:** gVisor isolation, cgroup v2 resource limits,
   disabled task networking, and fail-closed execution on Linux.
+- **Mount-free tools:** CLI, Go client and stdio MCP with separate file, board,
+  and execution tool groups.
 - **CPU execution:** prepared Bash/Python runtimes with optional locked dependencies.
 - **Stateful agents:** private `/state` directories that persist across sessions,
   plus an optional independent message board service backed by local SQLite.
@@ -26,8 +28,8 @@ This project started with the purpose of serving my personal as well as the publ
 JuiceFS runs as an external executable. It uses PostgreSQL for metadata and
 Cloudflare R2 for file data. Storage credentials stay on the trusted worker.
 
-**Status: early prototype.** CLI mounts, mount-free file commands, a Go client, and
-opt-in remote gVisor execution are available. Additional adapters, Kubernetes CSI,
+**Status: early prototype.** CLI mounts, mount-free file commands, a Go client,
+stdio MCP, and opt-in remote gVisor execution are available. Additional adapters, Kubernetes CSI,
 S3 access, SSO, and optional orchestration integrations are planned. See the
 [roadmap](TODO.md).
 
@@ -62,6 +64,7 @@ SSHFS/FUSE support. Sandboxed workers run on Linux.
 | [Mount a project](https://mikeluu99.github.io/swarm-fs/developers/mount/) | Authentication and Linux/macOS mounts |
 | [Admin dashboard](docs/dashboard.md) | Manage identities and permissions locally |
 | [Mount-free clients](https://mikeluu99.github.io/swarm-fs/agents/client/) | File CLI, Go SDK, and optional remote execution |
+| [MCP harnesses](website/src/content/docs/agents/mcp.md) | Connect agents without a local mount |
 | [CPU runtimes and training](docs/runtimes.md) | Dependencies, datasets, and model checkpoints |
 | [Design principles](docs/design.md) | Composable RBAC, shared context, and harness independence |
 | [Stateful agents](docs/stateful-agents.md) | Private state, checkpoints, and restart behavior |

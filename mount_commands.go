@@ -45,6 +45,7 @@ Commands:
   board    serve --config FILE  Run the independent local board service
   fs       ls|read|write|mkdir|rename|rm  Files without a local mount
   exec     [--profile FILE] PROJECT -- COMMAND [ARGS...]  Remote gVisor execution
+  mcp      [--profile FILE] [--tools files,board,exec] PROJECT  Stdio MCP adapter
   serve    -config gateway.json
   login    -server HOST:PORT -user NAME -identity KEY -host-key HOST_KEY.pub
   login    --local --user NAME --identity KEY [--state-dir DIR]
@@ -86,6 +87,9 @@ administrator-approved SSH key and a host public key supplied by the admin.`)
 	}
 	if args[0] == "fs" || args[0] == "exec" {
 		return clientCommand(ctx, args)
+	}
+	if args[0] == "mcp" {
+		return mcpCommand(ctx, args[1:])
 	}
 	if args[0] == "board-worker" {
 		return boardWorker(ctx, args[1:])

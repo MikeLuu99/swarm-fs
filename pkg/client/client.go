@@ -165,6 +165,27 @@ func (c *Client) ReadDir(ctx context.Context, name string) ([]os.FileInfo, error
 	return entries, err
 }
 
+// MkdirAll creates directories only within the gateway's granted view.
+func (c *Client) MkdirAll(ctx context.Context, name string) error {
+	return c.WithFiles(ctx, func(files *sftp.Client) error { return files.MkdirAll(name) })
+}
+
+// Rename uses the same SFTP rename semantics as the mount-free CLI.
+func (c *Client) Rename(ctx context.Context, source, destination string) error {
+	return c.WithFiles(ctx, func(files *sftp.Client) error { return files.Rename(source, destination) })
+}
+
+// PosixRename explicitly permits replacing the destination. Unlike Rename it
+// works on gVisor shared mounts, which reject atomic no-replace rename.
+func (c *Client) PosixRename(ctx context.Context, source, destination string) error {
+	return c.WithFiles(ctx, func(files *sftp.Client) error { return files.PosixRename(source, destination) })
+}
+
+// Remove removes a file or empty directory. It never recursively deletes a tree.
+func (c *Client) Remove(ctx context.Context, name string) error {
+	return c.WithFiles(ctx, func(files *sftp.Client) error { return files.Remove(name) })
+}
+
 type responseBuffer struct{ bytes.Buffer }
 
 func (b *responseBuffer) Write(p []byte) (int, error) {

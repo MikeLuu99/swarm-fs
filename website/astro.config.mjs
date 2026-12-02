@@ -56,6 +56,7 @@ export default defineConfig({
 					items: [
 						{ slug: 'agents/run', label: 'Run an agent' },
 						{ slug: 'agents/client', label: 'Mount-free clients and execution' },
+						{ slug: 'agents/mcp', label: 'Connect an MCP harness' },
 						{ slug: 'agents/runtimes', label: 'CPU runtimes and training' },
 						{ slug: 'agents/stateful', label: 'Persistent agent state' },
 						{ slug: 'agents/board', label: 'Optional message board' },

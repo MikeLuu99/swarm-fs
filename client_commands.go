@@ -37,7 +37,7 @@ func clientCommand(ctx context.Context, args []string) error {
 		_, _ = fmt.Fprintln(os.Stdout, `Mount-free authenticated clients:
   swarm-fs fs ls|read|mkdir|rm [--profile FILE] PROJECT PATH
   swarm-fs fs write [--profile FILE] --body TEXT PROJECT PATH
-  swarm-fs fs rename [--profile FILE] PROJECT PATH DESTINATION
+  swarm-fs fs rename [--profile FILE] [--replace] PROJECT PATH DESTINATION
   swarm-fs exec [--profile FILE] [--timeout 1m] PROJECT -- /bin/sh -c 'COMMAND'
 
 Put flags before PROJECT. File commands support --timeout (default 30s).
@@ -65,6 +65,10 @@ Use board commands for messages. Native executions are never retried automatical
 	}
 	timeout := f.Duration("timeout", defaultTimeout, "operation duration; exec defaults to server policy")
 	body := f.String("body", "", "file contents for write")
+	var replace bool
+	if action == "rename" {
+		f.BoolVar(&replace, "replace", false, "use POSIX rename; may replace an existing destination (required on gVisor shared mounts)")
+	}
 	if err := f.Parse(rest); err != nil {
 		return err
 	}
@@ -131,6 +135,17 @@ Use board commands for messages. Native executions are never retried automatical
 		}
 		return remote.WriteFile(ctx, name, []byte(*body))
 	}
+	switch action {
+	case "mkdir":
+		return remote.MkdirAll(ctx, name)
+	case "rename":
+		if replace {
+			return remote.PosixRename(ctx, name, f.Arg(2))
+		}
+		return remote.Rename(ctx, name, f.Arg(2))
+	case "rm":
+		return remote.Remove(ctx, name)
+	}
 	return remote.WithFiles(ctx, func(files *sftp.Client) error {
 		switch action {
 		case "ls":
@@ -151,12 +166,6 @@ Use board commands for messages. Native executions are never retried automatical
 			defer func() { _ = file.Close() }()
 			_, err = io.Copy(os.Stdout, file)
 			return err
-		case "mkdir":
-			return files.MkdirAll(name)
-		case "rename":
-			return files.Rename(name, f.Arg(2))
-		case "rm":
-			return files.Remove(name)
 		}
 		return nil
 	})
