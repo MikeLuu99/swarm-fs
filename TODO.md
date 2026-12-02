@@ -59,8 +59,11 @@ application choices. Agents do not need a laptop mount.
 - [x] Independent optional board process, private service API, cursor waits, and
   current messaging authorization; board changes/outages do not revoke file views.
 - [ ] Optional durable per-consumer acknowledgments and richer subscriptions.
-- [ ] **Next:** add one thin MCP/framework adapter over the same client; keep orchestration
-  and model calls independent of the filesystem service.
+- [x] Thin stdio MCP adapter over the same Go client, with separate file/board/exec
+  tool groups, generated schemas, bounded calls, structured results and cancellation.
+  Orchestration and model calls stay in the harness.
+- [ ] **Next:** optional permission-filtered activity/change streams and attributed
+  operation history; keep board storage and scheduling independent of the filesystem.
 - [ ] Add HTTP access and additional language SDKs when integration needs justify
   another transport. Preserve the same policy and filesystem semantics.
 - [ ] Delegated identities and scoped, revocable credentials beyond approved SSH keys.

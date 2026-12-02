@@ -29,7 +29,9 @@ import (
 
 	"github.com/MikeLuu99/swarm-fs/internal/board"
 	"github.com/MikeLuu99/swarm-fs/internal/gateway"
+	"github.com/MikeLuu99/swarm-fs/internal/mcpserver"
 	"github.com/MikeLuu99/swarm-fs/pkg/client"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 )
@@ -124,7 +126,9 @@ func testMountFreeExecution(t *testing.T, f *gatewayFixture) {
 	if err != nil || string(output) != "shared" {
 		t.Fatalf("CLI read: %q %v", output, err)
 	}
-	for _, mode := range []string{"cancel", "policy", "timeout"} {
+	t.Run("mcp-files-and-execution", func(t *testing.T) { testMCPFilesAndExecution(t, f) })
+	mcpSession := fixtureMCP(t, alice, mcpserver.Groups{Exec: true})
+	for _, mode := range []string{"cancel", "mcp-cancel", "policy", "timeout"} {
 		t.Run(mode, func(t *testing.T) {
 			marker := filepath.Join(p.Root, "frontend", "running-"+mode)
 			ctx, cancel := context.WithCancel(t.Context())
@@ -134,7 +138,18 @@ func testMountFreeExecution(t *testing.T, f *gatewayFixture) {
 			if mode == "timeout" {
 				request.TimeoutSeconds = 1
 			}
-			go func() { _, err := alice.Run(ctx, request); done <- err }()
+			go func() {
+				if mode == "mcp-cancel" {
+					result, err := mcpSession.CallTool(ctx, &mcp.CallToolParams{Name: "swarm_exec", Arguments: map[string]any{"command": request.Command}})
+					if err == nil && result.IsError {
+						err = errors.New("MCP remote execution failed")
+					}
+					done <- err
+					return
+				}
+				_, err := alice.Run(ctx, request)
+				done <- err
+			}()
 			deadline := time.Now().Add(5 * time.Second)
 			for {
 				if _, err := os.Stat(marker); err == nil {
@@ -154,7 +169,7 @@ func testMountFreeExecution(t *testing.T, f *gatewayFixture) {
 				t.Fatalf("concurrency: %v", err)
 			}
 			switch mode {
-			case "cancel":
+			case "cancel", "mcp-cancel":
 				cancel()
 			case "policy":
 				f.config.Projects["acme"].Roles["frontend"][0].Writable = false

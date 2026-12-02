@@ -7,6 +7,8 @@ Use the CLI or Go client to work with the remote filesystem without SSHFS,
 macFUSE, or a laptop mount. The existing SSH profile supplies the user, private
 key path, and pinned gateway key. Project membership and directory grants remain
 administrator-controlled. See [Design principles](/swarm-fs/reference/design/).
+For an agent harness, use the [stdio MCP adapter](/swarm-fs/agents/mcp/) over this
+same client, with independently selected file, board, and execution tool groups.
 
 ## File CLI
 
@@ -27,6 +29,9 @@ All file commands accept `--profile FILE` and a positive `--timeout` (default
 30 seconds). `fs rm PROJECT PATH` removes one file, without recursive deletion.
 `write --body ''` creates an empty file. Writes create or truncate and may leave a
 partial file on error. Use the SDK for streaming and explicit staged writes.
+Rename defaults to atomic no-replace. gVisor shared mounts reject this operation;
+use `fs rename --replace PROJECT SOURCE DESTINATION` for explicit POSIX rename,
+which can overwrite the destination. There is no unsafe automatic fallback.
 
 ## Go client
 
@@ -61,7 +66,9 @@ func main() {
 ```
 
 Use `ReadFile(ctx, path, maxBytes)` for a bounded read, `ReadDir` for directory
-entries, or `WithFiles(ctx, func(*sftp.Client) error)` for grouped operations,
+entries, `MkdirAll`, `Rename` (no-replace), `PosixRename` (explicit replacement),
+and `Remove` for basic changes, or
+`WithFiles(ctx, func(*sftp.Client) error)` for grouped operations,
 streaming, and other supported SFTP methods. Close handles before returning from
 the callback. Each call authenticates a fresh connection; `WithFiles` shares one
 connection and sandboxed SFTP worker across its callback. Cancellation closes that
