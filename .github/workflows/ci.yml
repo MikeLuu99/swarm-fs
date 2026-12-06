@@ -71,12 +71,24 @@ jobs:
         run: make test-ml-cpu
         env:
           SWARM_ML_RESULTS: ${{ runner.temp }}/cpu-training
+      - name: Stage CPU training reports
+        if: always()
+        env:
+          RESULTS: ${{ runner.temp }}/cpu-training
+          ARTIFACT: ${{ runner.temp }}/cpu-training-artifact
+        run: |
+          mkdir -p "$ARTIFACT"
+          for name in inputs.json runtime-image.json training.json; do
+            if [[ -f "$RESULTS/$name" ]]; then
+              sudo install -m 0644 -o "$(id -u)" -g "$(id -g)" -- "$RESULTS/$name" "$ARTIFACT/$name"
+            fi
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: cpu-training
           # Synthetic metrics and image identity only; never private logs.
-          path: ${{ runner.temp }}/cpu-training/*.json
+          path: ${{ runner.temp }}/cpu-training-artifact/*.json
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

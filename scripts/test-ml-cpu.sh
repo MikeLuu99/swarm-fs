@@ -33,6 +33,9 @@ case "$arch" in amd64|arm64) ;; *) echo 'unsupported CPU runtime architecture' >
 runtime_container=$(docker create "$runtime_image" /bin/true)
 mkdir "$tempdir/runtime"
 docker cp "$runtime_container":/. "$tempdir/runtime/"
+# The gofer maps host root, so it needs to traverse a runtime root
+# owned by the invoking user on Linux. The enclosing scratch dir stays private.
+chmod 0755 "$tempdir/runtime"
 docker image inspect "$runtime_image" --format '{{json .Id}}' > "$results/runtime-image.json"
 CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go test -c -o "$tempdir/mount.test" .
 CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -o "$tempdir/anton-fs" .
@@ -103,7 +106,11 @@ timeout 90s juicefs --no-agent mount -d --no-internal --backup-meta 0 \
 mounted=1
 /mount.test -test.v -test.timeout 5m -test.run "^TestCPUTrainingIntegration$"
 ' > "$results/$phase.private.log" 2>&1; then
-        echo "Training $phase failed. Inspect private logs in $results." >&2; exit 1
+        echo "Training $phase failed. Inspect private logs in $results." >&2
+        if [[ -z $storage_config ]]; then
+            tail -n 80 "$results/$phase.private.log" >&2
+        fi
+        exit 1
     fi
 done
 docker run --rm --network none --entrypoint /usr/local/bin/python \
