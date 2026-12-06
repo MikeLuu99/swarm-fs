@@ -240,3 +240,16 @@ func (c *Client) Run(ctx context.Context, request RunRequest) (RunResult, error)
 	}
 	return response, err
 }
+
+// Publish performs an explicit operation on versioned artifacts.
+func (c *Client) Publish(ctx context.Context, request protocol.PublishRequest) (protocol.PublishResponse, error) {
+	var response protocol.PublishResponse
+	if err := request.Validate(); err != nil {
+		return response, err
+	}
+	err := c.rpc(ctx, "publish", request, &response)
+	if err == nil && response.Error != "" {
+		err = errors.New(response.Error)
+	}
+	return response, err
+}

@@ -44,6 +44,7 @@ Commands:
   board    channels|create-channel|read|post|wait  Optional messaging
   board    serve --config FILE  Run the independent local board service
   fs       ls|read|write|mkdir|rename|rm  Files without a local mount
+  publish  put|get|history  Optional versioned artifacts
   exec     [--profile FILE] PROJECT -- COMMAND [ARGS...]  Remote gVisor execution
   mcp      [--profile FILE] [--tools files,board,exec] PROJECT  Stdio MCP adapter
   serve    -config gateway.json
@@ -87,6 +88,9 @@ administrator-approved SSH key and a host public key supplied by the admin.`)
 	}
 	if args[0] == "fs" || args[0] == "exec" {
 		return clientCommand(ctx, args)
+	}
+	if args[0] == "publish" {
+		return publishCommand(ctx, args[1:])
 	}
 	if args[0] == "mcp" {
 		return mcpCommand(ctx, args[1:])

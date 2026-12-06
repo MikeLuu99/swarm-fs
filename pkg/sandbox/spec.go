@@ -100,64 +100,10 @@ type Policy struct {
 func (p Policy) Prepare(agent string, command []string) (Spec, string, error) {
 	s := Spec{RuntimeRoot: p.RuntimeRoot, Identity: p.Identity, Limits: p.Limits,
 		Command: append([]string(nil), command...), Network: NetworkDisabled}
-	roles, ok := p.Agents[agent]
-	if !ok || len(roles) == 0 {
-		return Spec{}, "", fmt.Errorf("agent %q has no assigned roles", agent)
-	}
-	for _, dir := range []string{p.Root, p.RunsRoot, p.RuntimeRoot} {
-		if err := realDirectory(dir); err != nil {
-			return Spec{}, "", err
-		}
-	}
-	if overlaps(p.Root, p.RuntimeRoot) || overlaps(p.RunsRoot, p.RuntimeRoot) {
-		return Spec{}, "", fmt.Errorf("runtime must be separate from data and run directories")
-	}
-	if p.StateRoot != "" {
-		if !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`).MatchString(agent) {
-			return Spec{}, "", fmt.Errorf("invalid stateful agent identity")
-		}
-		if err := realDirectory(p.StateRoot); err != nil {
-			return Spec{}, "", err
-		}
-		for _, root := range []string{p.Root, p.RunsRoot, p.RuntimeRoot} {
-			if overlaps(root, p.StateRoot) {
-				return Spec{}, "", fmt.Errorf("private agent state must be separate from data, runs and runtime")
-			}
-		}
-		if err := realDirectory(filepath.Join(p.RuntimeRoot, "project/state")); err != nil {
-			return Spec{}, "", err
-		}
-	}
-	for _, role := range roles {
-		grants, exists := p.Roles[role]
-		if !exists {
-			return Spec{}, "", fmt.Errorf("unknown role %q", role)
-		}
-		for _, g := range grants {
-			if g.Path == "." || filepath.IsAbs(g.Path) || filepath.Clean(g.Path) != g.Path || g.Path == ".." || strings.HasPrefix(g.Path, ".."+string(filepath.Separator)) {
-				return Spec{}, "", fmt.Errorf("invalid grant path %q", g.Path)
-			}
-			source := filepath.Join(p.Root, g.Path)
-			if overlaps(source, p.RunsRoot) {
-				return Spec{}, "", fmt.Errorf("grant %q overlaps private run storage", g.Path)
-			}
-			if !grantTarget(g.Target) || (g.Writable && !within("/project", g.Target)) {
-				return Spec{}, "", fmt.Errorf("invalid grant target or access: %q", g.Target)
-			}
-			if p.StateRoot != "" && overlaps(g.Target, "/project/state") {
-				return Spec{}, "", fmt.Errorf("grant overlaps private agent state target")
-			}
-			mount := Mount{Source: source, Target: g.Target, Writable: g.Writable}
-			duplicate := false
-			for _, prior := range s.Mounts {
-				if prior == mount {
-					duplicate = true
-				}
-			}
-			if !duplicate {
-				s.Mounts = append(s.Mounts, mount)
-			}
-		}
+	var err error
+	s.Mounts, err = p.resolveGrants(agent)
+	if err != nil {
+		return Spec{}, "", err
 	}
 	// Validate grants before creating persistent run state.
 	if err := s.validate(false); err != nil {
@@ -193,6 +139,94 @@ func (p Policy) Prepare(agent string, command []string) (Spec, string, error) {
 	return s, run, nil
 }
 
+// ResolveProjectFile maps a canonical logical file path to its project-relative
+// source. It uses the same grant resolution as Prepare without allocating a run.
+func (p Policy) ResolveProjectFile(agent, target string, write bool) (string, bool) {
+	mounts, err := p.resolveGrants(agent)
+	if err != nil {
+		return "", false
+	}
+	s := Spec{RuntimeRoot: p.RuntimeRoot, Mounts: mounts}
+	if s.validateMounts(false) != nil {
+		return "", false
+	}
+	for _, mount := range mounts {
+		name, inside := strings.CutPrefix(target, mount.Target+"/")
+		if inside && (!write || mount.Writable) {
+			source, err := filepath.Rel(p.Root, mount.Source)
+			if err != nil {
+				return "", false
+			}
+			return "/" + filepath.ToSlash(filepath.Join(source, name)), true
+		}
+	}
+	return "", false
+}
+
+func (p Policy) resolveGrants(agent string) ([]Mount, error) {
+	var mounts []Mount
+	roles, ok := p.Agents[agent]
+	if !ok || len(roles) == 0 {
+		return nil, fmt.Errorf("agent %q has no assigned roles", agent)
+	}
+	for _, dir := range []string{p.Root, p.RunsRoot, p.RuntimeRoot} {
+		if err := realDirectory(dir); err != nil {
+			return nil, err
+		}
+	}
+	if overlaps(p.Root, p.RuntimeRoot) || overlaps(p.RunsRoot, p.RuntimeRoot) {
+		return nil, fmt.Errorf("runtime must be separate from data and run directories")
+	}
+	if p.StateRoot != "" {
+		if !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`).MatchString(agent) {
+			return nil, fmt.Errorf("invalid stateful agent identity")
+		}
+		if err := realDirectory(p.StateRoot); err != nil {
+			return nil, err
+		}
+		for _, root := range []string{p.Root, p.RunsRoot, p.RuntimeRoot} {
+			if overlaps(root, p.StateRoot) {
+				return nil, fmt.Errorf("private agent state must be separate from data, runs and runtime")
+			}
+		}
+		if err := realDirectory(filepath.Join(p.RuntimeRoot, "project/state")); err != nil {
+			return nil, err
+		}
+	}
+	for _, role := range roles {
+		grants, exists := p.Roles[role]
+		if !exists {
+			return nil, fmt.Errorf("unknown role %q", role)
+		}
+		for _, g := range grants {
+			if g.Path == "." || filepath.IsAbs(g.Path) || filepath.Clean(g.Path) != g.Path || g.Path == ".." || strings.HasPrefix(g.Path, ".."+string(filepath.Separator)) {
+				return nil, fmt.Errorf("invalid grant path %q", g.Path)
+			}
+			source := filepath.Join(p.Root, g.Path)
+			if overlaps(source, p.RunsRoot) {
+				return nil, fmt.Errorf("grant %q overlaps private run storage", g.Path)
+			}
+			if !grantTarget(g.Target) || (g.Writable && !within("/project", g.Target)) {
+				return nil, fmt.Errorf("invalid grant target or access: %q", g.Target)
+			}
+			if p.StateRoot != "" && overlaps(g.Target, "/project/state") {
+				return nil, fmt.Errorf("grant overlaps private agent state target")
+			}
+			mount := Mount{Source: source, Target: g.Target, Writable: g.Writable}
+			duplicate := false
+			for _, prior := range mounts {
+				if prior == mount {
+					duplicate = true
+				}
+			}
+			if !duplicate {
+				mounts = append(mounts, mount)
+			}
+		}
+	}
+	return mounts, nil
+}
+
 func (s Spec) validate(requireRun bool) error {
 	if err := realDirectory(s.RuntimeRoot); err != nil {
 		return fmt.Errorf("runtime: %w", err)
@@ -214,6 +248,10 @@ func (s Spec) validate(requireRun bool) error {
 			return fmt.Errorf("command contains NUL")
 		}
 	}
+	return s.validateMounts(requireRun)
+}
+
+func (s Spec) validateMounts(requireRun bool) error {
 	work, output := false, false
 	for i, m := range s.Mounts {
 		if path.Clean(m.Target) != m.Target || (!grantTarget(m.Target) && m.Target != "/work" && m.Target != "/output") {

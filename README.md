@@ -19,6 +19,7 @@ This project started with the purpose of serving my personal as well as the publ
   disabled task networking, and fail-closed execution on Linux.
 - **Mount-free tools:** CLI, Go client and stdio MCP with separate file, board,
   and execution tool groups.
+- **Optional publishing:** version-checked artifact commits and attributed history.
 - **CPU execution:** prepared Bash/Python runtimes with optional locked dependencies.
 - **Stateful agents:** private `/state` directories that persist across sessions,
   plus an optional independent message board service backed by local SQLite.
@@ -64,6 +65,7 @@ SSHFS/FUSE support. Sandboxed workers run on Linux.
 | [Mount a project](https://mikeluu99.github.io/swarm-fs/developers/mount/) | Authentication and Linux/macOS mounts |
 | [Admin dashboard](docs/dashboard.md) | Manage identities and permissions locally |
 | [Mount-free clients](https://mikeluu99.github.io/swarm-fs/agents/client/) | File CLI, Go SDK, and optional remote execution |
+| [Versioned artifact publishing](docs/publish.md) | Publish drafts with conflict checks and attributed history |
 | [MCP harnesses](website/src/content/docs/agents/mcp.md) | Connect agents without a local mount |
 | [CPU runtimes and training](docs/runtimes.md) | Dependencies, datasets, and model checkpoints |
 | [Design principles](docs/design.md) | Composable RBAC, shared context, and harness independence |

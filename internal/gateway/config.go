@@ -53,6 +53,7 @@ type Config struct {
 	BoardServiceSocket string              `json:",omitempty"`
 	Board              *boardconfig.Config `json:",omitempty"`
 	Execution          *ExecutionConfig    `json:",omitempty"`
+	Publish            *PublishConfig      `json:",omitempty"`
 }
 
 // ExecutionConfig explicitly enables native code for members of named projects.
@@ -139,6 +140,9 @@ func DecodeConfig(data []byte) (*Config, error) {
 		if !identifier.MatchString(project) || len(p.Agents) != 0 {
 			return nil, fmt.Errorf("project %q: use Users memberships, not Policy.Agents", project)
 		}
+	}
+	if err := cfg.validatePublish(); err != nil {
+		return nil, err
 	}
 	for name, user := range cfg.Users {
 		if !identifier.MatchString(name) || len(user.PublicKeys) == 0 {

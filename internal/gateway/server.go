@@ -249,7 +249,7 @@ func (s Server) session(ctx context.Context, a access, key ssh.PublicKey, ch ssh
 			continue
 		}
 		cfg, err := s.sessionIdentity(a, key)
-		fileRequest := (req.Type == "subsystem" && (payload.Value == "sftp" || payload.Value == "sftp-views")) || (req.Type == "exec" && (payload.Value == "run" || payload.Value == "watch-access" || payload.Value == "projects"))
+		fileRequest := (req.Type == "subsystem" && (payload.Value == "sftp" || payload.Value == "sftp-views")) || (req.Type == "exec" && (payload.Value == "run" || payload.Value == "publish" || payload.Value == "watch-access" || payload.Value == "projects"))
 		if fileRequest {
 			filesystemBound.Store(true)
 			cfg, err = s.sessionConfig(a, key)
@@ -264,6 +264,12 @@ func (s Server) session(ctx context.Context, a access, key ssh.PublicKey, ch ssh
 				return
 			}
 			s.execute(ctx, a, key, ch)
+			return
+		case req.Type == "exec" && payload.Value == "publish" && a.project != "":
+			if err := req.Reply(true, nil); err != nil {
+				return
+			}
+			s.publish(ctx, a, key, ch)
 			return
 		case req.Type == "exec" && payload.Value == "watch-access" && a.project != "":
 			if err := req.Reply(true, nil); err != nil {

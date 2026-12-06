@@ -63,16 +63,33 @@ func testMountGatewayIntegration(t *testing.T, backend string) {
 	if backend == "gvisor" {
 		f.config.Runner.Executable = "/usr/local/bin/runsc"
 	}
-	base, err := os.MkdirTemp(os.Getenv("SANDBOX_DATA_PARENT"), "anton-fs-mount-test-")
-	if err != nil {
+	publishOnly := os.Getenv("SWARM_REMOTE_TEST") == "1" && os.Getenv("SWARM_REMOTE_SUITE") == "publish"
+	parent := os.Getenv("SANDBOX_DATA_PARENT")
+	var base string
+	if publishOnly {
+		// The remote harness owns this namespace and removes it after readback.
+		base = filepath.Join(parent, "publish-"+backend)
+		if err := os.Mkdir(base, 0700); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		var err error
+		base, err = os.MkdirTemp(parent, "anton-fs-mount-test-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := os.RemoveAll(base); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	p.Root, p.RunsRoot, p.StateRoot = filepath.Join(base, "data"), filepath.Join(base, "runs"), filepath.Join(base, "agent-state")
+	published := filepath.Join(base, "published")
+	if err := os.Mkdir(published, 0700); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if err := os.RemoveAll(base); err != nil {
-			t.Error(err)
-		}
-	})
-	p.Root, p.RunsRoot, p.StateRoot = filepath.Join(base, "data"), filepath.Join(base, "runs"), filepath.Join(base, "agent-state")
+	f.config.Publish = &gateway.PublishConfig{Directory: published, Projects: []string{"acme"}}
 	for _, dir := range []string{p.Root + "/frontend", p.Root + "/backend", p.RunsRoot, p.StateRoot} {
 		if err := os.MkdirAll(dir, 0755); err != nil {
 			t.Fatal(err)
@@ -139,6 +156,15 @@ func testMountGatewayIntegration(t *testing.T, backend string) {
 			return err
 		}
 		return closeErr
+	}
+	t.Run("publish", func(t *testing.T) {
+		if err := write(front, "/frontend/draft", "artifact from Alice"); err != nil {
+			t.Fatal(err)
+		}
+		testManagedPublish(t, f)
+	})
+	if publishOnly {
+		return
 	}
 	if err := write(front, "/state/MEMORY.md", "alice-checkpoint"); err != nil {
 		t.Fatal(err)
