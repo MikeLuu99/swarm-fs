@@ -103,7 +103,11 @@ timeout 90s juicefs --no-agent mount -d --no-internal --backup-meta 0 \
 mounted=1
 /mount.test -test.v -test.timeout 5m -test.run "^TestCPUTrainingIntegration$"
 ' > "$results/$phase.private.log" 2>&1; then
-        echo "Training $phase failed. Inspect private logs in $results." >&2; exit 1
+        echo "Training $phase failed. Inspect private logs in $results." >&2
+        if [[ -z $storage_config ]]; then
+            tail -n 80 "$results/$phase.private.log" >&2
+        fi
+        exit 1
     fi
 done
 docker run --rm --network none --entrypoint /usr/local/bin/python \
