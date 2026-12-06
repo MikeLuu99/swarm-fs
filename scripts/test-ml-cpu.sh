@@ -33,6 +33,9 @@ case "$arch" in amd64|arm64) ;; *) echo 'unsupported CPU runtime architecture' >
 runtime_container=$(docker create "$runtime_image" /bin/true)
 mkdir "$tempdir/runtime"
 docker cp "$runtime_container":/. "$tempdir/runtime/"
+# The gofer maps host root, so it needs to traverse a runtime root
+# owned by the invoking user on Linux. The enclosing scratch dir stays private.
+chmod 0755 "$tempdir/runtime"
 docker image inspect "$runtime_image" --format '{{json .Id}}' > "$results/runtime-image.json"
 CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go test -c -o "$tempdir/mount.test" .
 CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -o "$tempdir/anton-fs" .
@@ -101,23 +104,7 @@ timeout 90s juicefs --no-agent mount -d --no-internal --backup-meta 0 \
     --max-readahead 0M --prefetch 0 --writeback=false --open-cache=0 \
     --metrics 127.0.0.1:9567 --log /results/mount-$SWARM_ML_PHASE.private.log "$META_URL" /mnt
 mounted=1
-if [[ $SWARM_REMOTE_TEST == 0 && $SWARM_ML_PHASE == train ]]; then
-    mkdir -m 700 /tmp/swarm-runsc-logs
-    mv /usr/local/bin/runsc /usr/local/bin/runsc-real
-    cat > /usr/local/bin/runsc <<EOF
-#!/bin/sh
-exec /usr/local/bin/runsc-real --debug --debug-log=/tmp/swarm-runsc-logs/ "\$@"
-EOF
-    chmod 755 /usr/local/bin/runsc
-fi
-if ! /mount.test -test.v -test.timeout 5m -test.run "^TestCPUTrainingIntegration$"; then
-    if [[ -d /tmp/swarm-runsc-logs ]]; then
-        for log in /tmp/swarm-runsc-logs/*; do
-            if [[ -f $log ]]; then tail -n 30 "$log"; fi
-        done
-    fi
-    exit 1
-fi
+/mount.test -test.v -test.timeout 5m -test.run "^TestCPUTrainingIntegration$"
 ' > "$results/$phase.private.log" 2>&1; then
         echo "Training $phase failed. Inspect private logs in $results." >&2
         if [[ -z $storage_config ]]; then
