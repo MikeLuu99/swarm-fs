@@ -34,28 +34,84 @@ stdio MCP, and opt-in remote gVisor execution are available. Additional adapters
 S3 access, SSO, and optional orchestration integrations are planned. See the
 [roadmap](TODO.md).
 
-## Get started
+## Install
 
-Build the CLI with **Go 1.26+**:
+Build from the repository with **Go 1.26+**. Add its `bin` directory to
+your shell’s `PATH` to run `swarm-fs` from any directory.
 
 ```sh
 make build
-bin/swarm-fs help
-# After installing golangci-lint (see the build and test guide):
-make lint
+export PATH="$PWD/bin:$PATH"
+swarm-fs help
 ```
 
+Use the curl installer once a stable release includes `install.sh`.
+Release bundles support Linux and macOS on amd64 and arm64. [GitHub releases](https://github.com/MikeLuu99/swarm-fs/releases)
+
+```sh
+curl -fsSL https://github.com/MikeLuu99/swarm-fs/releases/latest/download/install.sh -o install.sh && sh install.sh
+export PATH="$HOME/.local/bin:$PATH"
+swarm-fs version
+```
+
+The installer verifies the package checksum. For installations managed by
+`install.sh`, use `swarm-fs update --check` to check for updates,
+`swarm-fs update` to install the latest stable release, or
+`swarm-fs update --version TAG` to select a specific release.
+
+## CLI quickstart
+
+Get the gateway address, your username, and the gateway’s public host key from
+your admin. Use the private key that matches your approved SSH public key.
+Replace `acme` and `/frontend` with a project and directory you can access.
+
+```sh
+swarm-fs login --server gateway.example.com:2222 --user alice \
+  --identity "$HOME/.ssh/id_ed25519" --host-key ./host_key.pub
+swarm-fs projects
+swarm-fs fs ls acme /
+swarm-fs fs read acme /frontend/README.md
+```
+
+If your project enables publishing and grants you write access, save a draft
+and publish the first version. For later commits, pass the version your draft
+was based on as `--expect`. A competing commit returns a conflict.
+
+```sh
+swarm-fs fs write --body 'Draft report' acme /frontend/draft.md
+swarm-fs publish put --expect 0 --request-id report-v1 acme /frontend/draft.md /frontend/report.md
+swarm-fs publish get acme /frontend/report.md
+swarm-fs publish history acme /frontend/report.md
+```
+
+Use `swarm-fs exec` for remote commands if your admin enabled execution.
+Harnesses can connect through `swarm-fs mcp`. Use `swarm-fs board` for messages
+on projects with a board. These commands work without mounting a local volume.
+
+For local filesystem access, check your mount dependencies first.
+
+```sh
+swarm-fs doctor --mount
+mkdir -p "$HOME/acme"
+swarm-fs mount acme "$HOME/acme"
+```
+
+Leave the mount command running. To disconnect, run `swarm-fs unmount "$HOME/acme"`
+in another terminal. Mounts require SSHFS and platform FUSE support. On macOS,
+pass `--backend fskit` to `doctor --mount` and `mount` to select FSKit. [Mount setup](https://mikeluu99.github.io/swarm-fs/developers/mount/)
+
+## Host locally
+
 Follow the [local hosting guide](https://mikeluu99.github.io/swarm-fs/admin/local-docker/)
-to configure storage, approve identities, and start the Docker/OrbStack gateway.
-After you initialize the local host, launch the admin dashboard:
+to configure storage and approve identities with `swarm-fs host init`, then
+start the Docker or OrbStack gateway with `swarm-fs host up`. Launch the admin
+dashboard from a source checkout with Node.js installed.
 
 ```sh
 make dashboard
 ```
 
-Open **http://127.0.0.1:8787** and use the access code that your terminal prints.
-The dashboard build requires Node.js. Native mounts require the platform's
-SSHFS/FUSE support. Sandboxed workers run on Linux.
+Open **http://127.0.0.1:8787** and use the access code printed in your terminal.
 
 ## Documentation
 
