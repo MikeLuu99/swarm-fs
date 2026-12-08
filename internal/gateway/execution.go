@@ -26,33 +26,11 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"sync"
 	"time"
 
 	"github.com/MikeLuu99/swarm-fs/pkg/protocol"
 	"golang.org/x/crypto/ssh"
 )
-
-type executionSlots struct {
-	sync.Mutex
-	active int
-}
-
-func (s *executionSlots) acquire(maximum int) bool {
-	s.Lock()
-	defer s.Unlock()
-	if s.active >= maximum {
-		return false
-	}
-	s.active++
-	return true
-}
-
-func (s *executionSlots) release() {
-	s.Lock()
-	defer s.Unlock()
-	s.active--
-}
 
 type outputBuffer struct {
 	bytes.Buffer
@@ -98,11 +76,11 @@ func (s Server) execute(ctx context.Context, a access, key ssh.PublicKey, ch ssh
 		result.Code, result.Error = "invalid_argument", "command and duration must satisfy the execution policy"
 		return
 	}
-	if s.executions == nil || !s.executions.acquire(e.maxConcurrent) {
+	if s.executions == nil || !s.executions.acquire(a.project, e.maxConcurrent, e.perProject) {
 		result.Code, result.Error = "busy", "execution capacity is busy; request was not queued"
 		return
 	}
-	defer s.executions.release()
+	defer s.executions.release(a.project)
 	seconds := request.TimeoutSeconds
 	if seconds == 0 {
 		seconds = e.maxSeconds
