@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/jpeg"
 	"image/png"
@@ -33,17 +34,19 @@ import (
 	"time"
 
 	"github.com/MikeLuu99/swarm-fs/pkg/client"
+	"github.com/MikeLuu99/swarm-fs/pkg/protocol"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // Recording backend tests adapter forwarding. Real gateway/role enforcement is
 // covered by the root integration tests, not implemented by this double.
 type recordingBackend struct {
-	calls atomic.Int32
-	read  func(context.Context, string, int64) ([]byte, error)
-	write func(context.Context, string, []byte) error
-	board func(context.Context, client.BoardRequest) (client.BoardResponse, error)
-	run   func(context.Context, client.RunRequest) (client.RunResult, error)
+	calls   atomic.Int32
+	read    func(context.Context, string, int64) ([]byte, error)
+	write   func(context.Context, string, []byte) error
+	board   func(context.Context, client.BoardRequest) (client.BoardResponse, error)
+	run     func(context.Context, client.RunRequest) (client.RunResult, error)
+	publish func(context.Context, protocol.PublishRequest) (protocol.PublishResponse, error)
 }
 
 func (b *recordingBackend) ReadFile(ctx context.Context, p string, n int64) ([]byte, error) {
@@ -54,6 +57,32 @@ func (b *recordingBackend) ReadFile(ctx context.Context, p string, n int64) ([]b
 	return []byte("remote"), nil
 }
 
+type batchRecordingBackend struct{ recordingBackend }
+
+func (b *batchRecordingBackend) ReadFiles(_ context.Context, _ []string, _ int64) ([][]byte, error) {
+	b.calls.Add(1)
+	return [][]byte{[]byte("note"), {0xff}}, nil
+}
+
+func TestBatchReadUsesOneBackendCall(t *testing.T) {
+	b := new(batchRecordingBackend)
+	session := connect(t, b, Options{Groups: Groups{Files: true}})
+	paths := []string{"/frontend/note", "/frontend/image"}
+	output, failed := call[[]FileContent](t, session, "swarm_fs_read_many", ReadManyInput{Paths: paths})
+	if failed || len(output.Result) != len(paths) || output.Result[0] != protocol.EncodeFile(paths[0], []byte("note")) ||
+		output.Result[1] != protocol.EncodeFile(paths[1], []byte{0xff}) || b.calls.Load() != 1 {
+		t.Fatalf("batch result %+v, calls %d", output, b.calls.Load())
+	}
+	for _, args := range []ReadManyInput{
+		{Paths: []string{"/frontend/note", "/frontend/../outside"}},
+		{Paths: paths, MaxBytes: client.MaxReadBatchBytes + 1},
+	} {
+		invalid, failed := call[[]FileContent](t, session, "swarm_fs_read_many", args)
+		if !failed || invalid.Error == nil || invalid.Error.Code != "invalid_argument" || b.calls.Load() != 1 {
+			t.Fatalf("invalid batch reached backend: %+v, calls %d", invalid, b.calls.Load())
+		}
+	}
+}
 func (b *recordingBackend) WriteFile(ctx context.Context, p string, data []byte) error {
 	b.calls.Add(1)
 	if b.write != nil {
@@ -87,6 +116,14 @@ func (b *recordingBackend) Run(ctx context.Context, r client.RunRequest) (client
 	return client.RunResult{}, nil
 }
 
+func (b *recordingBackend) Publish(ctx context.Context, r protocol.PublishRequest) (protocol.PublishResponse, error) {
+	b.calls.Add(1)
+	if b.publish != nil {
+		return b.publish(ctx, r)
+	}
+	return protocol.PublishResponse{}, nil
+}
+
 func connect(t *testing.T, b Backend, options Options) *mcp.ClientSession {
 	t.Helper()
 	server, err := New(t.Context(), b, options)
@@ -107,6 +144,7 @@ func connect(t *testing.T, b Backend, options Options) *mcp.ClientSession {
 	return session
 }
 
+// CONTRACT: mcp.CallToolParams.Arguments accepts tool-specific JSON values.
 func call[T any](t *testing.T, s *mcp.ClientSession, name string, args any) (Output[T], bool) {
 	t.Helper()
 	r, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
@@ -142,7 +180,7 @@ func TestCatalogGroupsAndSchemas(t *testing.T) {
 		prefix string
 	}{
 		{"files", 6, "swarm_fs_"}, {"board", 5, "swarm_board_"}, {"exec", 1, "swarm_exec"},
-		{"files,board,exec", 12, "swarm_"},
+		{"publish", 3, "swarm_publish_"}, {"files,board,exec,publish", 15, "swarm_"},
 		{"bash", 1, "bash"}, {"view_media", 1, "view_media"}, {"bash,view_media", 2, ""},
 	} {
 		t.Run(test.groups, func(t *testing.T) {
@@ -197,46 +235,77 @@ func TestCatalogGroupsAndSchemas(t *testing.T) {
 	}
 }
 
+func TestPublishAndKnownExecutionRejection(t *testing.T) {
+	b := &recordingBackend{
+		read: func(_ context.Context, path string, max int64) ([]byte, error) {
+			if path != "/frontend/draft" || max != protocol.MaxPublishBytes {
+				t.Errorf("incorrect draft read: %q %d", path, max)
+			}
+			return []byte("draft bytes"), nil
+		},
+		publish: func(_ context.Context, req protocol.PublishRequest) (protocol.PublishResponse, error) {
+			if req.Action != "put" || req.Expected == nil || *req.Expected != 0 || req.Path != "/frontend/report" || req.ID != "attempt-1" || string(req.Data) != "draft bytes" {
+				t.Errorf("incorrect publish request: %+v", req)
+			}
+			return protocol.PublishResponse{Current: new(uint64(1)), Error: "conflict"}, &client.PublishError{Code: "conflict"}
+		},
+		run: func(_ context.Context, _ client.RunRequest) (client.RunResult, error) {
+			return client.RunResult{Code: "busy", Outcome: protocol.RunNotStarted}, &client.RunError{Code: "busy", Outcome: protocol.RunNotStarted, Message: "worker is busy"}
+		},
+	}
+	s := connect(t, b, Options{Groups: Groups{Publish: true, Exec: true}})
+	out, failed := call[protocol.PublishResponse](t, s, "swarm_publish_put", map[string]any{
+		"draft": "/frontend/draft", "path": "/frontend/report", "expected": 0, "request_id": "attempt-1",
+	})
+	if !failed || out.Error == nil || out.Error.Code != "conflict" || out.Error.OutcomeUnknown || out.Result.Current == nil || *out.Result.Current != 1 {
+		t.Fatalf("publish conflict lost structured information: %+v", out)
+	}
+	run, failed := call[client.RunResult](t, s, "swarm_exec", map[string]any{"command": []string{"/bin/true"}})
+	if !failed || run.Error == nil || run.Error.Code != "busy" || run.Error.OutcomeUnknown || run.Result.Outcome != protocol.RunNotStarted {
+		t.Fatalf("busy execution misreported: %+v", run)
+	}
+}
+
 func TestArgumentsCannotSelectAuthorityOrBypassBounds(t *testing.T) {
 	b := new(recordingBackend)
 	s := connect(t, b, Options{Groups: Groups{Files: true, Board: true, Exec: true, Bash: true, ViewMedia: true}})
 	tests := []struct {
 		name string
-		args map[string]any
+		args string
 	}{
-		{"swarm_fs_read", map[string]any{"path": "/frontend/a", "role": "admin"}},
-		{"swarm_fs_read", map[string]any{"path": "/frontend/a", "project": "other"}},
-		{"swarm_fs_read", map[string]any{"path": "/frontend/a", "profile": "/host/secret"}},
-		{"swarm_fs_read", map[string]any{"path": "/../etc/passwd"}},
-		{"swarm_fs_read", map[string]any{"path": "relative"}},
-		{"swarm_fs_read", map[string]any{"path": "/a", "max_bytes": MaxFileBytes + 1}},
-		{"swarm_fs_write", map[string]any{"path": "/a", "content": "", "encoding": "unknown"}},
-		{"swarm_fs_write", map[string]any{"path": "/a", "content": "%%%%", "encoding": "base64"}},
-		{"swarm_fs_write", map[string]any{"path": "/a", "content": strings.Repeat("a", MaxFileBytes+1)}},
-		{"swarm_fs_ls", map[string]any{"path": "/", "limit": 501}},
-		{"swarm_fs_ls", map[string]any{"path": "/", "offset": -1}},
-		{"swarm_fs_rename", map[string]any{"path": "/a", "destination": "../b"}},
-		{"swarm_board_post", map[string]any{"body": "hi", "request_id": "id", "author": "admin"}},
-		{"swarm_board_post", map[string]any{"body": "hi"}},
-		{"swarm_board_wait", map[string]any{"wait_seconds": 26}},
-		{"swarm_board_read", map[string]any{"after": -1}},
-		{"swarm_exec", map[string]any{"command": []string{"/bin/sh"}, "network": true}},
-		{"swarm_exec", map[string]any{"command": []string{"/bin/sh"}, "mounts": []string{"/"}}},
-		{"swarm_exec", map[string]any{"command": []string{"sh"}}},
-		{"swarm_exec", map[string]any{"command": []string{}}},
-		{"swarm_exec", map[string]any{"command": []string{"/bin/sh"}, "timeout_seconds": 301}},
-		{"bash", map[string]any{"command": "pwd", "role": "admin"}},
-		{"bash", map[string]any{"command": "pwd", "cwd": "/project/../etc"}},
-		{"bash", map[string]any{"command": "pwd", "cwd": "/project-other"}},
-		{"bash", map[string]any{"command": "pwd", "timeout_seconds": 301}},
-		{"bash", map[string]any{"command": " "}},
-		{"view_media", map[string]any{"path": "/frontend/plot.png", "profile": "/host/key"}},
-		{"view_media", map[string]any{"path": "frontend/plot.png"}},
+		{"swarm_fs_read", `{"path":"/frontend/a","role":"admin"}`},
+		{"swarm_fs_read", `{"path":"/frontend/a","project":"other"}`},
+		{"swarm_fs_read", `{"path":"/frontend/a","profile":"/host/secret"}`},
+		{"swarm_fs_read", `{"path":"/../etc/passwd"}`},
+		{"swarm_fs_read", `{"path":"relative"}`},
+		{"swarm_fs_read", fmt.Sprintf(`{"path":"/a","max_bytes":%d}`, MaxFileBytes+1)},
+		{"swarm_fs_write", `{"path":"/a","content":"","encoding":"unknown"}`},
+		{"swarm_fs_write", `{"path":"/a","content":"%%%%","encoding":"base64"}`},
+		{"swarm_fs_write", fmt.Sprintf(`{"path":"/a","content":%q}`, strings.Repeat("a", MaxFileBytes+1))},
+		{"swarm_fs_ls", `{"path":"/","limit":501}`},
+		{"swarm_fs_ls", `{"path":"/","offset":-1}`},
+		{"swarm_fs_rename", `{"path":"/a","destination":"../b"}`},
+		{"swarm_board_post", `{"body":"hi","request_id":"id","author":"admin"}`},
+		{"swarm_board_post", `{"body":"hi"}`},
+		{"swarm_board_wait", `{"wait_seconds":26}`},
+		{"swarm_board_read", `{"after":-1}`},
+		{"swarm_exec", `{"command":["/bin/sh"],"network":true}`},
+		{"swarm_exec", `{"command":["/bin/sh"],"mounts":["/"]}`},
+		{"swarm_exec", `{"command":["sh"]}`},
+		{"swarm_exec", `{"command":[]}`},
+		{"swarm_exec", `{"command":["/bin/sh"],"timeout_seconds":301}`},
+		{"bash", `{"command":"pwd","role":"admin"}`},
+		{"bash", `{"command":"pwd","cwd":"/project/../etc"}`},
+		{"bash", `{"command":"pwd","cwd":"/project-other"}`},
+		{"bash", `{"command":"pwd","timeout_seconds":301}`},
+		{"bash", `{"command":" "}`},
+		{"view_media", `{"path":"/frontend/plot.png","profile":"/host/key"}`},
+		{"view_media", `{"path":"frontend/plot.png"}`},
 	}
 	for _, test := range tests {
-		r, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: test.name, Arguments: test.args})
+		r, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: test.name, Arguments: json.RawMessage(test.args)})
 		if err == nil && !r.IsError {
-			t.Fatalf("accepted %s %+v", test.name, test.args)
+			t.Fatalf("accepted invalid arguments for %s: %.256s", test.name, test.args)
 		}
 	}
 	if b.calls.Load() != 0 {
@@ -257,11 +326,11 @@ func TestBashForwardsScriptAndWorkingDirectory(t *testing.T) {
 				t.Errorf("incorrect execution request: %+v", request)
 			}
 			return client.RunResult{RunID: "run-id", Stdout: expectedDir, Stderr: "failure", ExitCode: 3, Truncated: true},
-				errors.New("sandbox execution failed")
+				&client.RunError{Code: "execution_failed", Outcome: protocol.RunUnknown, Message: "sandbox execution failed"}
 		}}
 		s := connect(t, b, Options{Groups: Groups{Bash: true}})
 		out, failed := call[client.RunResult](t, s, "bash", BashInput{Command: script, Cwd: cwd, TimeoutSeconds: 42})
-		if !failed || out.Error == nil || out.Error.Code != "remote_error" || !out.Error.OutcomeUnknown ||
+		if !failed || out.Error == nil || out.Error.Code != "execution_failed" || !out.Error.OutcomeUnknown ||
 			out.Result.Stdout != expectedDir || out.Result.Stderr != "failure" || out.Result.RunID != "run-id" ||
 			out.Result.ExitCode != 3 || !out.Result.Truncated || b.calls.Load() != 1 {
 			t.Fatalf("Bash result: %+v, calls %d", out, b.calls.Load())

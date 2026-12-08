@@ -19,28 +19,33 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"math"
 	"os"
+	"syscall"
 	"time"
 
 	"github.com/MikeLuu99/swarm-fs/internal/mountclient"
 	"github.com/MikeLuu99/swarm-fs/pkg/client"
+	"github.com/MikeLuu99/swarm-fs/pkg/protocol"
 	"github.com/pkg/sftp"
 )
 
-func clientCommand(ctx context.Context, args []string) error {
+func clientCommand(ctx context.Context, args []string, stdout io.Writer) (err error) {
 	execution := args[0] == "exec"
 	if len(args) < 2 || args[1] == "help" || args[1] == "--help" || args[1] == "-h" {
-		_, _ = fmt.Fprintln(os.Stdout, `Mount-free authenticated clients:
+		_, _ = fmt.Fprintln(stdout, `Mount-free authenticated clients:
   swarm-fs fs ls|read|mkdir|rm [--profile FILE] PROJECT PATH
-  swarm-fs fs write [--profile FILE] --body TEXT PROJECT PATH
+  swarm-fs fs read-many [--profile FILE] [--max-bytes 65536] PROJECT PATH [PATH...]
+  swarm-fs fs write [--profile FILE] (--body TEXT | --body-file FILE) PROJECT PATH
   swarm-fs fs rename [--profile FILE] [--replace] PROJECT PATH DESTINATION
-  swarm-fs exec [--profile FILE] [--timeout 1m] PROJECT -- /bin/sh -c 'COMMAND'
+  swarm-fs exec [--profile FILE] [--timeout 1m] [--json] PROJECT -- /bin/sh -c 'COMMAND'
 
 Put flags before PROJECT. File commands support --timeout (default 30s).
+Use --body-file - to stream standard input.
 exec uses server limits unless --timeout is set; it requires explicit project
 execution permission and gVisor. Commands run remotely, with networking disabled.
 Use board commands for messages. Native executions are never retried automatically.`)
@@ -50,26 +55,44 @@ Use board commands for messages. Native executions are never retried automatical
 	if !execution {
 		action, rest = args[1], args[2:]
 	}
-	if action != "exec" && action != "ls" && action != "read" && action != "write" && action != "mkdir" && action != "rm" && action != "rename" {
+	if action != "exec" && action != "ls" && action != "read" && action != "read-many" && action != "write" && action != "mkdir" && action != "rm" && action != "rename" {
 		return fmt.Errorf("unknown file operation; run swarm-fs fs help")
 	}
-	profile, err := mountclient.DefaultProfile()
-	if err != nil {
-		return err
-	}
 	f := flag.NewFlagSet(args[0]+" "+action, flag.ContinueOnError)
-	profileFile := f.String("profile", profile, "existing pinned SSH login profile")
+	profileFile := f.String("profile", "", "existing pinned SSH login profile (defaults to the saved login)")
 	defaultTimeout := 30 * time.Second
 	if execution {
 		defaultTimeout = 0
 	}
 	timeout := f.Duration("timeout", defaultTimeout, "operation duration; exec defaults to server policy")
 	body := f.String("body", "", "file contents for write")
-	var replace bool
+	var bodyFile string
+	var maxReadBytes int64
+	var replace, jsonRun bool
+	if action == "read-many" {
+		f.Int64Var(&maxReadBytes, "max-bytes", 64<<10, "maximum total decoded bytes across the files")
+	}
+	if action == "write" {
+		f.StringVar(&bodyFile, "body-file", "", "read file bytes from this path or - for stdin")
+	}
+	if execution {
+		f.BoolVar(&jsonRun, "json", false, "write a JSON execution result")
+	}
 	if action == "rename" {
 		f.BoolVar(&replace, "replace", false, "use POSIX rename; may replace an existing destination (required on gVisor shared mounts)")
 	}
-	if err := f.Parse(rest); err != nil {
+	err = f.Parse(rest)
+	var result client.RunResult
+	localCode := "invalid_argument"
+	if jsonRun && !errors.Is(err, flag.ErrHelp) {
+		defer func() {
+			if err != nil && result.Outcome == "" {
+				result = client.RunResult{Code: localCode, Outcome: protocol.RunNotStarted, ExitCode: -1, Error: err.Error()}
+			}
+			err = errors.Join(err, json.NewEncoder(stdout).Encode(result))
+		}()
+	}
+	if err != nil {
 		return err
 	}
 	if *timeout < 0 || *timeout > 24*time.Hour {
@@ -86,20 +109,32 @@ Use board commands for messages. Native executions are never retried automatical
 		ctx, cancel = context.WithTimeout(ctx, *timeout)
 		defer cancel()
 	}
-	remote, err := client.FromProfile(ctx, *profileFile, f.Arg(0))
-	if err != nil {
-		return err
-	}
+	command := f.Args()[1:]
 	if execution {
-		command := f.Args()[1:]
 		if command[0] == "--" {
 			command = command[1:]
 		}
 		if len(command) == 0 {
 			return fmt.Errorf("provide an absolute guest command")
 		}
-		result, runErr := remote.Run(ctx, client.RunRequest{Command: command, TimeoutSeconds: int(math.Ceil(timeout.Seconds()))})
-		_, outErr := io.WriteString(os.Stdout, result.Stdout)
+	}
+	localCode = "profile_error"
+	if *profileFile == "" {
+		*profileFile, err = mountclient.DefaultProfile()
+		if err != nil {
+			return err
+		}
+	}
+	remote, err := client.FromProfile(ctx, *profileFile, f.Arg(0))
+	if err != nil {
+		return err
+	}
+	if execution {
+		result, err = remote.Run(ctx, client.RunRequest{Command: command, TimeoutSeconds: int(math.Ceil(timeout.Seconds()))})
+		if jsonRun {
+			return err
+		}
+		_, outErr := io.WriteString(stdout, result.Stdout)
 		_, errErr := io.WriteString(os.Stderr, result.Stderr)
 		if result.RunID != "" {
 			fmt.Fprintln(os.Stderr, "run ID:", result.RunID)
@@ -107,13 +142,25 @@ Use board commands for messages. Native executions are never retried automatical
 		if result.Truncated {
 			fmt.Fprintln(os.Stderr, "output truncated; save large output in a granted project directory")
 		}
-		if runErr != nil {
-			return runErr
+		if err != nil {
+			return err
 		}
 		if outErr != nil {
 			return outErr
 		}
 		return errErr
+	}
+	if action == "read-many" {
+		paths := f.Args()[1:]
+		contents, err := remote.ReadFiles(ctx, paths, maxReadBytes)
+		if err != nil {
+			return err
+		}
+		result := make([]protocol.FileContent, len(paths))
+		for i, path := range paths {
+			result[i] = protocol.EncodeFile(path, contents[i])
+		}
+		return json.NewEncoder(stdout).Encode(result)
 	}
 	expected := 2
 	if action == "rename" {
@@ -124,16 +171,40 @@ Use board commands for messages. Native executions are never retried automatical
 	}
 	name := f.Arg(1)
 	if action == "write" {
-		supplied := false
+		var supplied, fileSupplied bool
 		f.Visit(func(v *flag.Flag) {
 			if v.Name == "body" {
 				supplied = true
 			}
+			if v.Name == "body-file" {
+				fileSupplied = true
+			}
 		})
-		if !supplied {
-			return fmt.Errorf("write requires --body; empty text is allowed")
+		if supplied == fileSupplied {
+			return fmt.Errorf("write requires exactly one of --body or --body-file")
 		}
-		return remote.WriteFile(ctx, name, []byte(*body))
+		if supplied {
+			return remote.WriteFile(ctx, name, []byte(*body))
+		}
+		source := os.Stdin
+		if bodyFile != "-" {
+			// A FIFO must fail validation without waiting for a writer.
+			source, err = os.OpenFile(bodyFile, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = source.Close() }()
+			info, err := source.Stat()
+			if err != nil {
+				return err
+			}
+			if !info.Mode().IsRegular() {
+				return fmt.Errorf("--body-file requires a regular file; use --body-file - for standard input")
+			}
+		}
+		stop := context.AfterFunc(ctx, func() { _ = source.Close() })
+		defer stop()
+		return remote.WriteFileFrom(ctx, name, source)
 	}
 	switch action {
 	case "mkdir":
@@ -157,14 +228,14 @@ Use board commands for messages. Native executions are never retried automatical
 			for _, entry := range entries {
 				names = append(names, entry.Name())
 			}
-			return json.NewEncoder(os.Stdout).Encode(names)
+			return json.NewEncoder(stdout).Encode(names)
 		case "read":
 			file, err := files.Open(name)
 			if err != nil {
 				return err
 			}
 			defer func() { _ = file.Close() }()
-			_, err = io.Copy(os.Stdout, file)
+			_, err = io.Copy(stdout, file)
 			return err
 		}
 		return nil

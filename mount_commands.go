@@ -48,6 +48,7 @@ Commands:
   fs       ls|read|write|mkdir|rename|rm  Files without a local mount
   publish  put|get|history  Optional versioned artifacts
   exec     [--profile FILE] PROJECT -- COMMAND [ARGS...]  Remote gVisor execution
+  experiment init [OPTIONS] PROJECT RUN_DIRECTORY  Record a reproducible run
   mcp      [--profile FILE] [--tools GROUPS] PROJECT  Stdio MCP adapter
   serve    -config gateway.json
   login    -server HOST:PORT -user NAME -identity KEY -host-key HOST_KEY.pub
@@ -99,7 +100,10 @@ administrator-approved SSH key and a host public key supplied by the admin.`)
 		return boardCommand(ctx, args[1:])
 	}
 	if args[0] == "fs" || args[0] == "exec" {
-		return clientCommand(ctx, args)
+		return clientCommand(ctx, args, os.Stdout)
+	}
+	if args[0] == "experiment" {
+		return experimentCommand(ctx, args[1:], os.Stdout)
 	}
 	if args[0] == "publish" {
 		return publishCommand(ctx, args[1:])
@@ -109,6 +113,12 @@ administrator-approved SSH key and a host public key supplied by the admin.`)
 	}
 	if args[0] == "board-worker" {
 		return boardWorker(ctx, args[1:])
+	}
+	if args[0] == "team-provision" {
+		if len(args) != 2 {
+			return fmt.Errorf("team worker expects a deployment namespace")
+		}
+		return localhost.ProvisionTeam("/srv/juicefs", args[1])
 	}
 	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	if args[0] == "serve" {
@@ -227,7 +237,15 @@ administrator-approved SSH key and a host public key supplied by the admin.`)
 		if f.NArg() != 2 {
 			return fmt.Errorf("usage: swarm-fs mount [-profile FILE] [-backend fskit] PROJECT LOCAL_DIRECTORY")
 		}
-		return mountclient.Mount(ctx, p, f.Arg(0), f.Arg(1), *backend, os.Stdout, os.Stderr)
+		if *backend == "" {
+			if err := mountclient.CheckMountHost(); err != nil {
+				return fmt.Errorf("mount: %w", err)
+			}
+		}
+		if err := mountclient.Mount(ctx, p, f.Arg(0), f.Arg(1), *backend, os.Stdout, os.Stderr); err != nil {
+			return fmt.Errorf("mount: %w", err)
+		}
+		return nil
 	}
 	return nil
 }

@@ -35,7 +35,7 @@ import (
 )
 
 // Server exposes project discovery, structured board RPC, and SFTP. ConfigFile is
-// re-read for authentication and periodically for active-session revocation.
+// read for authentication, SFTP request admission, and active-session revocation.
 type Server struct {
 	ConfigFile string
 	// CgroupParent pins a worker's provisioned delegation across policy reloads.
@@ -47,7 +47,15 @@ type Server struct {
 }
 
 func (s Server) readConfig() (*Config, error) {
-	cfg, err := ReadFilesystemConfig(s.ConfigFile)
+	data, err := os.ReadFile(s.ConfigFile)
+	if err != nil {
+		return nil, err
+	}
+	return s.decodeConfig(data)
+}
+
+func (s Server) decodeConfig(data []byte) (*Config, error) {
+	cfg, err := decodeFilesystemConfig(data)
 	if err != nil {
 		return nil, err
 	}
@@ -154,7 +162,7 @@ func (s Server) connection(parent context.Context, raw net.Conn, signer ssh.Sign
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
-	var filesystemBound atomic.Bool
+	var filesystemBound, executionBound atomic.Bool
 	go ssh.DiscardRequests(requests) // Reject forwarding and other global requests.
 	go func() {
 		ticker := time.NewTicker(s.PollInterval)
@@ -171,7 +179,8 @@ func (s Server) connection(parent context.Context, raw net.Conn, signer ssh.Sign
 					return
 				}
 				next, err := current.authorize(conn.User(), key)
-				if err != nil || (filesystemBound.Load() && next.revision != a.revision) || current.MaxSessionSeconds != cfg.MaxSessionSeconds {
+				if err != nil || (filesystemBound.Load() && next.revision != a.revision) ||
+					(executionBound.Load() && next.execution != a.execution) || current.MaxSessionSeconds != cfg.MaxSessionSeconds {
 					s.Log.Printf("mount authorization changed user=%s project=%s; revoking session", a.user, a.project)
 					cancel()
 					return
@@ -189,6 +198,10 @@ func (s Server) connection(parent context.Context, raw net.Conn, signer ssh.Sign
 			_ = incoming.Reject(ssh.Prohibited, "only one filesystem session is allowed")
 			continue
 		}
+		if _, err := s.sessionIdentity(a, key); err != nil || ctx.Err() != nil {
+			_ = incoming.Reject(ssh.Prohibited, "session authorization expired")
+			break
+		}
 		ch, reqs, err := incoming.Accept()
 		if err != nil {
 			continue
@@ -198,7 +211,7 @@ func (s Server) connection(parent context.Context, raw net.Conn, signer ssh.Sign
 		go func() {
 			defer sessions.Done()
 			defer func() { _ = ch.Close() }()
-			s.session(ctx, a, key, ch, reqs, &filesystemBound)
+			s.session(ctx, cancel, a, key, ch, reqs, &filesystemBound, &executionBound)
 		}()
 	}
 	cancel()
@@ -211,15 +224,22 @@ func (s Server) sessionConfig(a access, key ssh.PublicKey) (*Config, error) {
 	if err != nil {
 		return nil, os.ErrPermission
 	}
+	if err := cfg.checkRevision(a, key); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+func (cfg *Config) checkRevision(a access, key ssh.PublicKey) error {
 	login := a.user
 	if a.project != "" {
 		login += "+" + a.project
 	}
 	current, err := cfg.authorize(login, key)
 	if err != nil || current.revision != a.revision {
-		return nil, os.ErrPermission
+		return os.ErrPermission
 	}
-	return cfg, nil
+	return nil
 }
 
 // sessionIdentity checks current shared identity/membership without binding a
@@ -239,7 +259,7 @@ func (s Server) sessionIdentity(a access, key ssh.PublicKey) (*Config, error) {
 	return cfg, nil
 }
 
-func (s Server) session(ctx context.Context, a access, key ssh.PublicKey, ch ssh.Channel, requests <-chan *ssh.Request, filesystemBound *atomic.Bool) {
+func (s Server) session(ctx context.Context, cancel context.CancelFunc, a access, key ssh.PublicKey, ch ssh.Channel, requests <-chan *ssh.Request, filesystemBound, executionBound *atomic.Bool) {
 	for req := range requests {
 		var payload struct{ Value string }
 		if err := ssh.Unmarshal(req.Payload, &payload); err != nil {
@@ -248,11 +268,14 @@ func (s Server) session(ctx context.Context, a access, key ssh.PublicKey, ch ssh
 			}
 			continue
 		}
-		cfg, err := s.sessionIdentity(a, key)
+		var cfg *Config
+		var err error
 		fileRequest := (req.Type == "subsystem" && (payload.Value == "sftp" || payload.Value == "sftp-views")) || (req.Type == "exec" && (payload.Value == "run" || payload.Value == "publish" || payload.Value == "watch-access" || payload.Value == "projects"))
 		if fileRequest {
 			filesystemBound.Store(true)
 			cfg, err = s.sessionConfig(a, key)
+		} else {
+			cfg, err = s.sessionIdentity(a, key)
 		}
 		if err != nil || ctx.Err() != nil {
 			_ = req.Reply(false, nil)
@@ -260,6 +283,7 @@ func (s Server) session(ctx context.Context, a access, key ssh.PublicKey, ch ssh
 		}
 		switch {
 		case req.Type == "exec" && payload.Value == "run" && a.project != "":
+			executionBound.Store(true)
 			if err := req.Reply(true, nil); err != nil {
 				return
 			}
@@ -336,11 +360,20 @@ func (s Server) session(ctx context.Context, a access, key ssh.PublicKey, ch ssh
 				s.Log.Printf("mount setup failed user=%s project=%s run=%s: %v", a.user, a.project, dir, err)
 				return
 			}
+			if _, err := s.sessionConfig(a, key); err != nil || ctx.Err() != nil {
+				_ = req.Reply(false, nil)
+				return
+			}
 			if err := req.Reply(true, nil); err != nil {
 				return
 			}
 			s.Log.Printf("mount session user=%s project=%s run=%s", a.user, a.project, dir)
-			err = cfg.Runner.RunWithInput(ctx, spec, ch, ch, ch.Stderr())
+			input := &sftpInput{
+				source: ch,
+				check:  s.sftpPolicyCheck(ctx, a, key),
+				reject: cancel,
+			}
+			err = cfg.Runner.RunWithInput(ctx, spec, input, ch, ch.Stderr())
 			if err != nil {
 				s.Log.Printf("mount session failed user=%s project=%s: %v", a.user, a.project, err)
 				_, _ = io.WriteString(ch.Stderr(), "swarm-fs: mount session ended; contact the administrator if unexpected\n")

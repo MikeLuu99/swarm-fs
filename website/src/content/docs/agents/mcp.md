@@ -49,21 +49,23 @@ The adapter opens no HTTP listener.
 The profile, identity and project are fixed at startup. Model-supplied arguments
 cannot choose a server, key, profile, project, role, host directory, runtime, or
 network setting. Each tool call authenticates a fresh gateway connection, so the
-same MCP session picks up current permissions on its next call.
+same MCP session picks up current permissions on its next call. A batch of reads
+shares one authorized SFTP session for that call.
 
 ## Select independent tool groups
 
 `--tools` defaults to `files`. Select any comma-separated subset of
-`files,board,exec,bash,view_media`. Empty and unknown groups are rejected.
+`files,board,exec,publish,bash,view_media`. Empty and unknown groups are rejected.
 The gateway enforces the administrator's read, write, and execution grants.
 
 | Group | Tools | Requirements |
 | --- | --- | --- |
-| `files` | `swarm_fs_ls`, `swarm_fs_read`, `swarm_fs_write`, `swarm_fs_mkdir`, `swarm_fs_rename`, `swarm_fs_rm` | Current project membership and filesystem grants |
+| `files` | `swarm_fs_ls`, `swarm_fs_read`, `swarm_fs_read_many`, `swarm_fs_write`, `swarm_fs_mkdir`, `swarm_fs_rename`, `swarm_fs_rm` | Current project membership and filesystem grants |
 | `board` | `swarm_board_channels`, `swarm_board_create_channel`, `swarm_board_read`, `swarm_board_post`, `swarm_board_wait` | Optional independent board service and messaging permissions |
 | `exec` | `swarm_exec` | Administrator-enabled project execution, gVisor and cgroup v2 |
 | `bash` | `bash` | Administrator-enabled execution and a runtime with `/bin/bash` |
 | `view_media` | `view_media` | Read access to the requested PNG or JPEG |
+| `publish` | `swarm_publish_put`, `swarm_publish_get`, `swarm_publish_history` | Publish-enabled project and current directory grants |
 
 ### Two-tool profile for coding agents
 
@@ -82,6 +84,13 @@ Use `--tools bash,view_media` to expose exactly these two tools. Use
   structured metadata for a PNG or JPEG up to 1 MiB and 4096 pixels per
   side. It reads through the agent's current file grants.
 
+### Other tool groups
+
+Use `--tools files,publish` for versioned handoffs without a board. The put
+tool reads a draft through the caller's SFTP view and checks its expected
+version. A stale version returns `conflict` and the current version. The get
+tool includes the version with base64-encoded artifact bytes.
+
 A board-only adapter does not allocate a filesystem worker. Board failures do
 not change file authority. Enabling the execution tool locally does not enable
 execution on the gateway. See [execution policy](/swarm-fs/agents/client/).
@@ -99,6 +108,11 @@ flowchart LR
 ```
 
 ## File operations
+
+Pass `paths` to `swarm_fs_read_many` when the harness already knows which files
+it needs. The tool returns contents in input order and accepts up to 64 clean
+absolute paths. `max_bytes` limits the total decoded contents, with a 64 KiB
+default and a 1 MiB ceiling. A failed batch returns no file contents.
 
 Paths are clean, absolute paths in the **SFTP view**, such as `/frontend/file.R`
 or `/state/MEMORY.md`. They are never host paths. For example:

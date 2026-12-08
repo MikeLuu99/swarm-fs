@@ -12,7 +12,7 @@ The trusted Go controller builds a runtime-independent specification from roles 
 }
 ```
 
-- A root Linux worker on amd64 or arm64, user namespaces, and cgroup v2 with `clone3(CLONE_INTO_CGROUP)` and `cgroup.kill` (Linux 5.14+).
+- A root Linux worker on amd64 or arm64, user namespaces, and cgroup v2 with `clone3(CLONE_INTO_CGROUP)` and `cgroup.kill` (Linux 5.14+). Both backends need the trusted worker to have `CAP_SYS_ADMIN` in its mount namespace.
 - An empty delegated cgroup parent with `cpu`, `memory`, and `pids` enabled. The controller runs outside that parent. The runner never changes parent settings.
 - The complete pinned gVisor release, **release-20261123.1**, including `gvisor-bin/` beside `runsc`. The Docker images install it using architecture-specific SHA-512 checksums. Installing only the runsc executable is insufficient for this release.
 - A trusted, minimal root filesystem with required executables/libraries and real target directories: `/proc`, `/dev`, `/tmp`, `/work`, `/output`, and each grant target. Never use host `/` as the runtime or include credentials/caches in it.
@@ -46,7 +46,7 @@ The runtime root is read-only, `/proc`, `/dev`, and `/tmp` are private, and bind
 
 Shared gofer mounts have a compatibility limit in the pinned release: `renameat2(RENAME_NOREPLACE)` returns `EINVAL`. Therefore **SFTP v3 `Rename` fails closed** on gVisor, even for an absent destination. Use the supported POSIX rename extension (`PosixRename` in the Go SFTP client); it has ordinary replacement semantics. SSHFS/Git and shell `mv` work in the integration tests. Never emulate no-replace with a separate existence check followed by an overwriting rename: another agent can create the destination between those operations. Applications requiring atomic no-replace must use another supported backend until upstream supports it on shared mounts.
 
-Directory grants expose their contents, including hard links. Keep private data and service endpoints out of granted trees. Grant roots and ancestors must not be renamed by another client. Disk usage and captured output need separate quotas; cgroups do not limit persistent filesystem capacity. Local commands accessing a laptop's mount remain outside the server sandbox.
+Both backends open each grant source without following symlinks, inspect JuiceFS controls relative to the open directory, and bind that directory under a staging path in a private mount namespace. A rename after the open cannot redirect the runtime to a different directory. The worker drops unrelated SSHFS client mounts from that namespace so a co-located Linux client can unmount independently. Keep grant roots and ancestors under controller ownership so each new session opens the intended source. Directory grants expose their contents, including hard links. Keep private data and service endpoints out of granted trees. Disk usage and captured output need separate quotas. Local commands accessing a laptop's mount remain outside the server sandbox.
 
 ## Limits and lifecycle
 
@@ -72,11 +72,14 @@ This diagram covers controlled startup, exit and cancellation. On abrupt control
 
 Before any runtime code executes, the controller creates a cgroup, sets `memory.max`, `memory.swap.max=0`, `memory.oom.group=1`, `pids.max`, and `cpu.max`, then starts runsc atomically inside it. `CPUQuota` is CPU microseconds per 100000-microsecond period. gVisor also receives the budgets in OCI; a hard `RLIMIT_NPROC` limits guest processes. The host PID limit includes runtime threads and can be reached before the guest limit. No controller is optional.
 
-SIGINT, SIGTERM, context cancellation, timeout, normal exit, and execution failure kill remaining descendants with `cgroup.kill`, wait for an empty group, and remove it. Cleanup errors propagate. Runtime bundles are private temporary directories removed after cgroup cleanup succeeds. The launcher sets a parent-death signal; attached runsc also ties its sentry/gofer lifetime to the launcher. A SIGKILL integration test confirms the task stops after controller death. The worker manager must reclaim abandoned empty cgroups, temporary bundles, and retained run directories after an abrupt death.
+Cancellation, timeout, exit, and execution failure use `cgroup.kill` and wait for the task group to empty before removing it. If the kill write fails, the controller freezes the task cgroup to stop forks and signals its members through PID descriptors after rechecking membership. Cleanup errors propagate. The controller detaches staging mounts during cleanup and removes the runtime bundle after cgroup cleanup succeeds. The launcher sets a parent-death signal, and attached runsc ties the sentry and gofer to the launcher. A SIGKILL integration test confirms the task stops after controller death. The kernel drops staging mounts when the task's mount namespace is destroyed. After abrupt controller death, the worker manager must reclaim abandoned empty cgroups, staging directories, temporary bundles, and retained run directories.
 
-The local launcher does not watch policy files; terminate affected runs to revoke them. The gateway watches authorization configuration and cancels changed/revoked sessions. The gateway also supports explicitly enabled synchronous remote gVisor execution with the same policy watcher. Browser SSO, detached/persistent execution, and optional model/task orchestration remain future work.
+The local launcher does not watch policy files; terminate affected runs to revoke them. The gateway watches authorization configuration and cancels changed/revoked sessions. It also rechecks policy before forwarding each SFTP request. Already-running native commands rely on watcher cancellation. Browser SSO, detached/persistent execution, and optional model/task orchestration remain future work.
 
 ## Validation and latency
+
+See [filesystem authorization properties](rbac-verification.md) for the Go
+property tests and TLA+ model of permission changes and session revocation.
 
 ```sh
 make test vet lint test-deploy

@@ -37,6 +37,17 @@ type viewLink struct {
 	path, staging, target string
 }
 
+type transportCleanupError struct {
+	path string
+	err  error
+}
+
+func (e *transportCleanupError) Error() string {
+	return fmt.Sprintf("transport cleanup failed; unmount %s: %v", e.path, e.err)
+}
+
+func (e *transportCleanupError) Unwrap() error { return e.err }
+
 func newViewLink(path, target string) (*viewLink, error) {
 	dir, err := os.MkdirTemp(filepath.Dir(path), ".swarm-fs-link-")
 	if err != nil {
@@ -199,7 +210,7 @@ func mountViews(ctx context.Context, p Profile, project, mountpoint, config stri
 		// Never recurse through the transport: a failed unmount must not turn
 		// cleanup into deletion of remote data. Preserve metadata on failure.
 		if err := os.Remove(physical); err != nil && !os.IsNotExist(err) {
-			result = errors.Join(result, fmt.Errorf("transport cleanup failed; unmount %s: %w", physical, err))
+			result = errors.Join(result, &transportCleanupError{path: physical, err: err})
 			return
 		}
 		if err := os.Remove(filepath.Join(root, "owner.json")); err != nil && !os.IsNotExist(err) {

@@ -18,6 +18,7 @@
 package localhost
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -26,7 +27,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -34,14 +34,17 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/MikeLuu99/swarm-fs/internal/boardconfig"
 	"github.com/MikeLuu99/swarm-fs/internal/boardrpc"
 	"github.com/MikeLuu99/swarm-fs/internal/gateway"
 	"github.com/MikeLuu99/swarm-fs/pkg/protocol"
 	"github.com/MikeLuu99/swarm-fs/pkg/sandbox"
+	"github.com/MikeLuu99/swarm-fs/scripts"
 
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/sys/unix"
 )
 
 // Options are selected by the trusted local administrator, never a mount client.
@@ -52,21 +55,26 @@ type Options struct {
 	DryRun                     bool
 	NoBoard                    bool
 	Demo                       bool
+	Team                       *TeamOptions
 	boardNamespace             string
 }
 
 type Config struct {
 	Port            int
 	BoardNamespace  string
-	PersistentCache bool `json:",omitempty"`
-	Demo            bool `json:",omitempty"`
+	PersistentCache bool   `json:",omitempty"`
+	Demo            bool   `json:",omitempty"`
+	Team            string `json:",omitempty"`
 }
 
 const composeProject = "anton-fs-local"
 
-func projectName(demo bool, namespace string) string {
-	if demo {
-		return "swarm-fs-demo-" + namespace
+func (c Config) projectName() string {
+	if c.Demo {
+		return "swarm-fs-demo-" + c.BoardNamespace
+	}
+	if c.Team != "" {
+		return "swarm-fs-team-" + c.BoardNamespace
 	}
 	return composeProject
 }
@@ -82,11 +90,14 @@ func DefaultDir() (string, error) {
 // Init prepares a new private deployment, writing it only outside a dry run.
 // Existing deployments and cloud storage are never replaced.
 func Init(ctx context.Context, o Options) error {
-	if o.Port < 1 || o.Port > 65535 || (!o.Demo && (o.Env == "" || o.Gateway == "")) {
+	if o.Port < 1 || o.Port > 65535 || (!o.Demo && (o.Env == "" || (o.Gateway == "" && o.Team == nil))) {
 		return fmt.Errorf("host init requires --env, --gateway, and a port in 1..65535")
 	}
-	if o.Demo && (o.Env != "" || o.Gateway != "" || o.HostKey != "") {
+	if o.Demo && (o.Team != nil || o.Env != "" || o.Gateway != "" || o.HostKey != "") {
 		return fmt.Errorf("demo requires a fresh configuration and SSH identities")
+	}
+	if o.Team != nil && o.Gateway != "" {
+		return fmt.Errorf("team policy is generated from approved public keys")
 	}
 	if o.Source != "" && o.Image != "" {
 		return fmt.Errorf("choose --source for a local build or --image for an existing worker image")
@@ -101,6 +112,9 @@ func Init(ctx context.Context, o Options) error {
 		if o.Demo {
 			o.Image = "swarm-fs-demo"
 		}
+		if o.Team != nil {
+			o.Image = "swarm-fs-team"
+		}
 	}
 	if strings.HasPrefix(o.Image, "-") || strings.ContainsAny(o.Image, " \t\n\r\x00") {
 		return fmt.Errorf("invalid worker image name")
@@ -112,6 +126,12 @@ func Init(ctx context.Context, o Options) error {
 	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
 		return fmt.Errorf("state directory must be new; refusing to replace an existing deployment")
 	}
+	namespace := make([]byte, 16)
+	if _, err := rand.Read(namespace); err != nil {
+		return err
+	}
+	o.boardNamespace = fmt.Sprintf("%x", namespace)
+	host := Config{Port: o.Port, BoardNamespace: o.boardNamespace, PersistentCache: true, Demo: o.Demo}
 	cfg := gateway.Config{MaxSessionSeconds: 3600, MaxConnections: 64}
 	var storage, sourceMount string
 	files := map[string][]byte{}
@@ -125,15 +145,24 @@ func Init(ctx context.Context, o Options) error {
 		if err != nil {
 			return err
 		}
-		storage, sourceMount, err = storageConfig(settings)
+		storage, sourceMount, err = storageConfig(ctx, settings)
 		if err != nil {
 			return err
 		}
-		config, err := gateway.ReadConfig(o.Gateway)
-		if err != nil {
-			return fmt.Errorf("invalid gateway configuration: %w", err)
+		if o.Team != nil {
+			host.Team = o.Team.Project
+			if err := configureTeam(&cfg, *o.Team, sourceMount, o.boardNamespace); err != nil {
+				return err
+			}
+		} else {
+			gatewayData, err := os.ReadFile(o.Gateway)
+			if err != nil {
+				return err
+			}
+			if err := cfg.Decode(gatewayData); err != nil {
+				return fmt.Errorf("invalid gateway configuration: %w", err)
+			}
 		}
-		cfg = *config
 	}
 	if cfg.Board != nil {
 		return fmt.Errorf("existing board storage is not imported automatically; use its existing state directory to preserve history")
@@ -141,16 +170,14 @@ func Init(ctx context.Context, o Options) error {
 	if err := normalizeGateway(&cfg, sourceMount); err != nil {
 		return err
 	}
-	namespace := make([]byte, 16)
-	if _, err := rand.Read(namespace); err != nil {
-		return err
-	}
-	o.boardNamespace = fmt.Sprintf("%x", namespace)
 	o.NoBoard = o.Demo || o.NoBoard || (cfg.BoardEnabled != nil && !*cfg.BoardEnabled)
 	if o.NoBoard {
 		cfg.BoardEnabled = new(false)
 	} else {
 		cfg.Board = &boardconfig.Config{Directory: "/var/lib/swarm-boards", Namespace: o.boardNamespace}
+	}
+	if err := validateHostedPolicy(&cfg); err != nil {
+		return fmt.Errorf("invalid gateway configuration: %w", err)
 	}
 	key, err := hostKey(o.HostKey)
 	if err != nil {
@@ -169,14 +196,11 @@ func Init(ctx context.Context, o Options) error {
 	if err != nil {
 		return err
 	}
-	if _, err := gateway.DecodeConfig(gatewayJSON); err != nil {
-		return fmt.Errorf("invalid generated gateway configuration: %w", err)
-	}
-	composeJSON, err := composeConfig(dir, o)
+	composeJSON, err := composeConfig(dir, o, host)
 	if err != nil {
 		return err
 	}
-	localJSON, err := json.Marshal(Config{Port: o.Port, BoardNamespace: o.boardNamespace, PersistentCache: true, Demo: o.Demo})
+	localJSON, err := json.Marshal(host)
 	if err != nil {
 		return err
 	}
@@ -225,15 +249,17 @@ func Load(dir string) (Config, error) {
 	if json.Unmarshal(data, &cfg) != nil || cfg.Port < 1 || cfg.Port > 65535 {
 		return cfg, fmt.Errorf("invalid local host configuration")
 	}
-	if cfg.Demo && (len(cfg.BoardNamespace) != 32 || strings.Trim(cfg.BoardNamespace, "0123456789abcdef") != "") {
-		return cfg, fmt.Errorf("invalid demo deployment namespace")
+	if (cfg.Demo || cfg.Team != "") && !teamNamespace(cfg.BoardNamespace) {
+		return cfg, fmt.Errorf("invalid preset deployment namespace")
 	}
 	return cfg, nil
 }
 
-// Run delegates lifecycle management to Compose, without shell interpolation,
-// dotenv discovery, cloud credentials in arguments, or volume deletion.
-func Run(ctx context.Context, dir, action string, build, follow bool, stdout, stderr io.Writer) error {
+type RunOptions struct{ Build, Follow, Cache bool }
+
+// Run verifies the selected deployment before running Docker commands. Startup
+// and shutdown still use Compose to manage the existing project's resources.
+func Run(ctx context.Context, dir, action string, options RunOptions, stdout, stderr io.Writer) error {
 	host, err := Load(dir)
 	if err != nil {
 		return err
@@ -242,13 +268,29 @@ func Run(ctx context.Context, dir, action string, build, follow bool, stdout, st
 	if err != nil {
 		return err
 	}
-	args := composeArgs(dir, projectName(host.Demo, host.BoardNamespace))
+	if action == "up" || action == "down" {
+		lock, err := lockLifecycle()
+		if err != nil {
+			return err
+		}
+		defer func() { _ = lock.Close() }()
+	}
+	worker, err := findWorker(ctx, dir)
+	if err != nil {
+		return err
+	}
+	args := composeArgs(dir, host.projectName())
 	switch action {
 	case "up":
 		for _, name := range []string{"storage.secret", "gateway.secret", "host_key.secret"} {
 			info, err := os.Lstat(filepath.Join(dir, name))
 			if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
 				return fmt.Errorf("%s must be a private regular file (chmod 600)", name)
+			}
+		}
+		if options.Cache {
+			if err := EnableCache(ctx, dir); err != nil {
+				return err
 			}
 		}
 		if err := enablePolicyMount(dir); err != nil {
@@ -267,26 +309,36 @@ func Run(ctx context.Context, dir, action string, build, follow bool, stdout, st
 			}
 		}
 		args = append(args, "up", "--detach", "--wait", "--wait-timeout", "180")
-		if build {
+		if options.Build {
 			args = append(args, "--build")
 		}
 	case "down":
+		if worker.ID == "" {
+			return nil
+		}
 		args = append(args, "down", "--timeout", "30")
 	case "status":
-		args = append(args, "ps", "--all")
+		if worker.ID == "" {
+			_, err := fmt.Fprintln(stdout, "No local worker for this state directory.")
+			return err
+		}
+		args = []string{"ps", "--all", "--filter", "id=" + worker.ID}
 	case "logs":
-		args = append(args, "logs", "--tail", "50")
-		if follow {
+		if worker.ID == "" {
+			return fmt.Errorf("no local worker for this state directory; run swarm-fs host up")
+		}
+		args = []string{"logs", "--tail", "50"}
+		if options.Follow {
 			args = append(args, "--follow")
 		}
-		args = append(args, "gateway")
+		args = append(args, worker.ID)
 	default:
 		return fmt.Errorf("unknown host action %q", action)
 	}
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("docker compose %s failed; check Docker/OrbStack and swarm-fs host logs: %w", action, err)
+		return fmt.Errorf("local worker %s failed; check Docker/OrbStack: %w", action, err)
 	}
 	return nil
 }
@@ -295,6 +347,80 @@ func composeArgs(dir, project string) []string {
 	return []string{"compose", "--env-file", "/dev/null", "--project-name", project, "--project-directory", dir, "--file", filepath.Join(dir, "compose.json")}
 }
 
+// The CLI keeps one Compose project per Docker host. Serialize local CLI
+// startup and shutdown so two state directories cannot both claim a free slot.
+func lockLifecycle() (*os.File, error) {
+	dir, err := DefaultDir()
+	if err != nil {
+		return nil, err
+	}
+	parent := filepath.Dir(dir)
+	if err := os.MkdirAll(parent, 0700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(parent, "lifecycle.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("cannot lock local worker lifecycle; another host up or down may be running: %w", err)
+	}
+	return f, nil
+}
+
+type worker struct{ ID, State, Directory, Config, Service string }
+
+// ForeignDeploymentError identifies a worker owned by a different Compose deployment.
+type ForeignDeploymentError struct {
+	Directory string
+}
+
+func (e *ForeignDeploymentError) Error() string {
+	return fmt.Sprintf("local Docker worker belongs to a different deployment (%q); use its original state directory or stop it using its original setup", e.Directory)
+}
+
+func findWorker(ctx context.Context, dir string) (worker, error) {
+	host, err := Load(dir)
+	if err != nil {
+		return worker{}, err
+	}
+	project := host.projectName()
+	const format = `{"ID":{{json .ID}},"State":{{json .State}},` +
+		`"Directory":{{json (.Label "com.docker.compose.project.working_dir")}},` +
+		`"Config":{{json (.Label "com.docker.compose.project.config_files")}},` +
+		`"Service":{{json (.Label "com.docker.compose.service")}}}`
+	data, err := exec.CommandContext(ctx, "docker", "ps", "--all", "--no-trunc", "--filter",
+		"label=com.docker.compose.project="+project, "--format", format).Output()
+	if err != nil {
+		return worker{}, fmt.Errorf("cannot inspect the local worker; check Docker/OrbStack: %w", err)
+	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		return worker{}, nil
+	}
+	var current worker
+	if err := json.Unmarshal(data, &current); err != nil || len(current.ID) != 64 || strings.Trim(current.ID, "0123456789abcdef") != "" {
+		return worker{}, fmt.Errorf("cannot identify a single local Docker worker for %s", project)
+	}
+	if current.Service != "gateway" || !samePath(current.Directory, dir) || !samePath(current.Config, filepath.Join(dir, "compose.json")) {
+		return worker{}, &ForeignDeploymentError{Directory: current.Directory}
+	}
+	return current, nil
+}
+
+func samePath(actual, expected string) bool {
+	if actual == expected {
+		return true
+	}
+	if !filepath.IsAbs(actual) {
+		return false
+	}
+	canonicalActual, err := filepath.EvalSymlinks(actual)
+	canonicalExpected, expectedErr := filepath.EvalSymlinks(expected)
+	return err == nil && expectedErr == nil && canonicalActual == canonicalExpected
+}
+
+// CONTRACT: encoding/json.MarshalIndent accepts both typed host settings and Compose documents.
 func writePrivateJSON(file string, value any) error {
 	data, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
@@ -472,17 +598,11 @@ func PublishPolicy(ctx context.Context, dir string, data []byte) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	host, err := Load(dir)
+	worker, err := findWorker(ctx, dir)
 	if err != nil {
 		return false, err
 	}
-	base := composeArgs(dir, projectName(host.Demo, host.BoardNamespace))
-	check := exec.CommandContext(ctx, "docker", append(base, "ps", "--status", "running", "--quiet", "gateway")...)
-	output, err := check.Output()
-	if err != nil {
-		return false, fmt.Errorf("cannot inspect local worker")
-	}
-	if len(strings.TrimSpace(string(output))) == 0 {
+	if worker.State != "running" {
 		return false, nil
 	}
 	script := `set -euo pipefail
@@ -500,7 +620,7 @@ while IFS= read -r target; do
     case "$target/" in *'/../'*|*'/./'*|*'//'*) exit 1 ;; esac
     mkdir -p -- "/srv/agent-runtime$target"
 done <<< "$targets"`
-	cmd := exec.CommandContext(ctx, "docker", append(base, "exec", "-T", "gateway", "bash", "-ec", script)...)
+	cmd := exec.CommandContext(ctx, "docker", "exec", "-i", worker.ID, "bash", "-ec", script)
 	cmd.Stdin = strings.NewReader(string(data))
 	if err := cmd.Run(); err != nil {
 		return false, fmt.Errorf("cannot confirm persistent policy delivery; run swarm-fs host up to upgrade the local worker")
@@ -542,7 +662,7 @@ func findSource(source string) (string, error) {
 	return source, nil
 }
 
-var storageKeys = []string{"META_URL", "META_PASSWORD", "R2_ENDPOINT", "R2_BUCKET", "ACCESS_KEY", "SECRET_KEY", "JUICEFS_VOLUME", "JUICEFS_MOUNTPOINT"}
+var storageKeys = []string{"META_URL", "META_PASSWORD", "R2_ENDPOINT", "R2_BUCKET", "JUICEFS_MOUNTPOINT"}
 
 func loadEnvironment(ctx context.Context, file string) (map[string]string, error) {
 	file, err := filepath.Abs(file)
@@ -551,10 +671,10 @@ func loadEnvironment(ctx context.Context, file string) (map[string]string, error
 	}
 	// The storage file is trusted shell configuration, matching storage.sh.
 	// Capture both streams: a broken source command must never print credentials.
-	cmd := exec.CommandContext(ctx, "bash", "-c", `set -ae; source "$1" >/dev/null; env -0`, "anton-host-init", file)
+	cmd := exec.CommandContext(ctx, "bash", "-c", `set -ae; source "$1" >/dev/null; unset ACCESS_KEY SECRET_KEY JUICEFS_VOLUME; env -0`, "anton-host-init", file)
 	for _, entry := range os.Environ() {
 		name, _, _ := strings.Cut(entry, "=")
-		setting := false
+		setting := name == "ACCESS_KEY" || name == "SECRET_KEY" || name == "JUICEFS_VOLUME"
 		for _, key := range append(append([]string{}, storageKeys...), cacheKeys...) {
 			setting = setting || name == key
 		}
@@ -575,34 +695,14 @@ func loadEnvironment(ctx context.Context, file string) (map[string]string, error
 	return settings, nil
 }
 
-func storageConfig(settings map[string]string) (string, string, error) {
+func storageConfig(ctx context.Context, settings map[string]string) (string, string, error) {
 	for _, key := range storageKeys {
 		if settings[key] == "" {
 			return "", "", fmt.Errorf("missing storage setting: %s", key)
 		}
 	}
-	u, err := url.Parse(settings["META_URL"])
-	if err != nil || u.Scheme != "postgres" || u.Hostname() == "" || u.User == nil || u.User.Username() == "" {
-		return "", "", fmt.Errorf("META_URL must be a password-free postgres://USER@HOST/DATABASE URL")
-	}
-	if _, password := u.User.Password(); password {
-		return "", "", fmt.Errorf("keep the PostgreSQL password in META_PASSWORD, outside META_URL")
-	}
-	query, err := url.ParseQuery(u.RawQuery)
-	if err != nil || u.Fragment != "" {
-		return "", "", fmt.Errorf("invalid META_URL query or fragment")
-	}
-	for key := range query {
-		switch key {
-		case "sslmode", "sslrootcert", "sslcert", "sslkey", "connect_timeout", "channel_binding", "application_name", "search_path":
-		default:
-			return "", "", fmt.Errorf("unsupported META_URL parameter; keep credentials in META_PASSWORD")
-		}
-	}
-	endpoint := settings["R2_ENDPOINT"]
-	u, err = url.Parse(endpoint)
-	if err != nil || u.Scheme != "https" || !strings.HasSuffix(u.Hostname(), ".r2.cloudflarestorage.com") || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil || u.Port() != "" {
-		return "", "", fmt.Errorf("R2_ENDPOINT must be an HTTPS R2 account endpoint without a trailing slash")
+	if err := scripts.ValidateURLs(ctx, settings["META_URL"], settings["R2_ENDPOINT"]); err != nil {
+		return "", "", err
 	}
 	mount := settings["JUICEFS_MOUNTPOINT"]
 	if !path.IsAbs(mount) || path.Clean(mount) != mount || mount == "/" {
@@ -642,11 +742,39 @@ func normalizeGateway(cfg *gateway.Config, sourceMount string) error {
 		project.RuntimeRoot = "/srv/agent-runtime"
 		cfg.Projects[name] = project
 	}
+	if cfg.Publish != nil {
+		if relative, ok := strings.CutPrefix(cfg.Publish.Directory, sourceMount+"/"); ok {
+			cfg.Publish.Directory = "/srv/juicefs/" + relative
+		} else if cfg.Publish.Directory == sourceMount {
+			return fmt.Errorf("publish storage must be a private subdirectory of the volume")
+		}
+	}
 	cfg.BoardServiceSocket = "" // Use the hosted worker's private default socket.
 	cfg.Listen = "0.0.0.0:2222"
 	cfg.HostKeyFile = "/run/anton-fs/host_key"
 	cfg.WorkerExecutable = "/usr/local/bin/anton-fs"
 	cfg.Runner = sandbox.RunnerConfig{Type: "gvisor", Executable: "/usr/local/bin/runsc", CgroupParent: "/sys/fs/cgroup/anton-fs-tasks"}
+	return nil
+}
+
+func validateHostedPolicy(cfg *gateway.Config) error {
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	for name, project := range cfg.Projects {
+		if project.Identity.UID == 0 || project.Identity.GID == 0 {
+			return fmt.Errorf("project %s: gVisor requires a non-root task UID and GID", name)
+		}
+		project.Agents = make(map[string][]string)
+		for user, identity := range cfg.Users {
+			if roles := identity.Projects[name]; len(roles) > 0 {
+				project.Agents[user] = roles
+			}
+		}
+		if err := project.ValidateLayout(); err != nil {
+			return fmt.Errorf("project %s: %w", name, err)
+		}
+	}
 	return nil
 }
 
@@ -669,44 +797,49 @@ func hostKey(file string) ([]byte, error) {
 	return pem.EncodeToMemory(block), nil
 }
 
-func composeConfig(dir string, o Options) ([]byte, error) {
+func composeConfig(dir string, o Options, host Config) ([]byte, error) {
+	volumes := []map[string]any{
+		{"type": "bind", "source": "/sys/fs/cgroup", "target": "/sys/fs/cgroup", "bind": map[string]any{"create_host_path": false}},
+		// Bind the directory so atomic policy replacements remain visible.
+		{"type": "bind", "source": dir, "target": "/run/anton-fs-policy", "read_only": true, "bind": map[string]any{"create_host_path": false}},
+	}
+	environment := map[string]string{"ANTONFS_GATEWAY_CONFIG": "/run/anton-fs-policy/gateway.secret"}
 	service := map[string]any{
 		"image": o.Image, "privileged": true, "cgroup": "host", "restart": "unless-stopped", "stop_grace_period": "30s",
-		"ports": []map[string]any{{"host_ip": "127.0.0.1", "published": fmt.Sprint(o.Port), "target": 2222, "protocol": "tcp"}},
-		"volumes": []map[string]any{
-			{"type": "bind", "source": "/sys/fs/cgroup", "target": "/sys/fs/cgroup", "bind": map[string]any{"create_host_path": false}},
-			// Bind the directory so atomic policy replacements remain visible.
-			{"type": "bind", "source": dir, "target": "/run/anton-fs-policy", "read_only": true, "bind": map[string]any{"create_host_path": false}},
-		},
-		"environment": map[string]string{"ANTONFS_GATEWAY_CONFIG": "/run/anton-fs-policy/gateway.secret"},
+		"ports":       []map[string]any{{"host_ip": "127.0.0.1", "published": fmt.Sprint(o.Port), "target": 2222, "protocol": "tcp"}},
 		"secrets":     []string{"storage_config", "gateway_config", "ssh_host_key"},
 		"entrypoint":  []string{"bash", "-ec", "install -m 600 /run/secrets/storage_config /run/anton-fs/storage.env\ninstall -m 600 /run/secrets/gateway_config /run/anton-fs/gateway.json\ninstall -m 600 /run/secrets/ssh_host_key /run/anton-fs/host_key\nexec bash /opt/anton-fs/entrypoint.sh serve"},
 		"command":     []string{},
 		"healthcheck": map[string]any{"test": []string{"CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/2222"}, "interval": "15s", "timeout": "5s", "retries": 3, "start_period": "150s"},
 	}
-	volumes := service["volumes"].([]map[string]any)
-	definitions := map[string]any{"read_cache": map[string]any{"name": "swarm-cache-" + o.boardNamespace}}
+	definitions := map[string]map[string]string{"read_cache": {"name": "swarm-cache-" + o.boardNamespace}}
 	if !o.NoBoard {
 		volumes = append(volumes, map[string]any{"type": "volume", "source": "board_data", "target": "/var/lib/swarm-boards"})
-		definitions["board_data"] = map[string]any{"name": "swarm-board-" + o.boardNamespace}
+		definitions["board_data"] = map[string]string{"name": "swarm-board-" + o.boardNamespace}
 	}
-	service["volumes"] = append(volumes, map[string]any{"type": "volume", "source": "read_cache", "target": "/var/cache/anton-fs"})
+	volumes = append(volumes, map[string]any{"type": "volume", "source": "read_cache", "target": "/var/cache/anton-fs"})
 	if o.Source != "" {
-		service["build"] = map[string]any{"context": o.Source, "dockerfile": "deploy/Dockerfile.worker", "target": "hosted"}
+		build := map[string]any{"context": o.Source, "dockerfile": "deploy/Dockerfile.worker", "target": "hosted"}
 		if o.Demo {
-			service["build"].(map[string]any)["args"] = map[string]string{"RUNTIME_REQUIREMENTS": "examples/ml-cpu/requirements.lock"}
+			build["args"] = map[string]string{"RUNTIME_REQUIREMENTS": "examples/ml-cpu/requirements.lock"}
 		}
+		service["build"] = build
 	}
 	if o.Demo {
-		service["environment"].(map[string]string)["ANTONFS_DEMO_ID"] = o.boardNamespace
-		service["volumes"] = append(service["volumes"].([]map[string]any), map[string]any{"type": "volume", "source": "demo_data", "target": "/var/lib/swarm-demo"})
-		definitions["demo_data"] = map[string]any{"name": projectName(true, o.boardNamespace)}
+		environment["ANTONFS_DEMO_ID"] = o.boardNamespace
+		volumes = append(volumes, map[string]any{"type": "volume", "source": "demo_data", "target": "/var/lib/swarm-demo"})
+		definitions["demo_data"] = map[string]string{"name": host.projectName()}
 	}
-	secrets := map[string]any{}
+	if o.Team != nil {
+		environment["ANTONFS_TEAM_ID"] = o.boardNamespace
+	}
+	service["environment"] = environment
+	service["volumes"] = volumes
+	secrets := map[string]map[string]string{}
 	for name, file := range map[string]string{"storage_config": "storage.secret", "gateway_config": "gateway.secret", "ssh_host_key": "host_key.secret"} {
 		secrets[name] = map[string]string{"file": filepath.Join(dir, file)}
 	}
-	data, err := json.MarshalIndent(map[string]any{"name": projectName(o.Demo, o.boardNamespace), "services": map[string]any{"gateway": service}, "secrets": secrets, "volumes": definitions}, "", "  ")
+	data, err := json.MarshalIndent(map[string]any{"name": host.projectName(), "services": map[string]any{"gateway": service}, "secrets": secrets, "volumes": definitions}, "", "  ")
 	// Compose interpolates dollars even in JSON. Paths and image names are
 	// administrator-supplied literals, not references to environment variables.
 	return []byte(strings.ReplaceAll(string(data), "$", "$$")), err
@@ -725,15 +858,18 @@ func Board(ctx context.Context, dir string, input boardrpc.AdminRequest) (protoc
 	if err != nil {
 		return protocol.BoardResponse{}, err
 	}
+	worker, err := findWorker(ctx, dir)
+	if err != nil {
+		return protocol.BoardResponse{}, err
+	}
+	if worker.State != "running" {
+		return protocol.BoardResponse{}, fmt.Errorf("message board unavailable; start the local worker with swarm-fs host up")
+	}
 	data, err := json.Marshal(input)
 	if err != nil {
 		return protocol.BoardResponse{}, err
 	}
-	host, err := Load(dir)
-	if err != nil {
-		return protocol.BoardResponse{}, err
-	}
-	args := append(composeArgs(dir, projectName(host.Demo, host.BoardNamespace)), "exec", "-T", "gateway", "/usr/local/bin/anton-fs", "board-worker", "--config", "/run/anton-fs-policy/gateway.secret")
+	args := []string{"exec", "-i", worker.ID, "/usr/local/bin/anton-fs", "board-worker", "--config", "/run/anton-fs-policy/gateway.secret"}
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	cmd.Stdin = strings.NewReader(string(data))
 	output, err := cmd.Output()
@@ -752,6 +888,14 @@ func Board(ctx context.Context, dir string, input boardrpc.AdminRequest) (protoc
 
 var cacheKeys = []string{"JUICEFS_CACHE_SIZE_MB", "JUICEFS_CACHE_FREE_SPACE_RATIO", "JUICEFS_BUFFER_SIZE_MB", "JUICEFS_MAX_READAHEAD_MB", "JUICEFS_PREFETCH"}
 
+// CacheSettingError identifies a rejected setting without retaining its value.
+type CacheSettingError struct {
+	Setting string
+	reason  string
+}
+
+func (e *CacheSettingError) Error() string { return e.Setting + " " + e.reason }
+
 func cacheSettings(settings map[string]string) (map[string]string, error) {
 	defaults := []string{"1024", "0.2", "64", "8", "1"}
 	result := make(map[string]string)
@@ -765,18 +909,23 @@ func cacheSettings(settings map[string]string) (map[string]string, error) {
 		if i == 1 {
 			n, err := strconv.ParseFloat(value, 64)
 			if !ratio.MatchString(value) || err != nil || n <= 0 || n >= 1 {
-				return nil, fmt.Errorf("%s must be between 0 and 1, with up to six decimal places", key)
+				return nil, &CacheSettingError{Setting: key, reason: "must be between 0 and 1, with up to six decimal places"}
 			}
 		} else if !integer.MatchString(value) {
-			return nil, fmt.Errorf("%s must be a nonnegative decimal integer with at most 9 digits", key)
+			return nil, &CacheSettingError{Setting: key, reason: "must be a nonnegative decimal integer with at most 9 digits"}
 		}
 		result[key] = value
 	}
 	buffer, _ := strconv.ParseInt(result["JUICEFS_BUFFER_SIZE_MB"], 10, 64)
 	readahead, _ := strconv.ParseInt(result["JUICEFS_MAX_READAHEAD_MB"], 10, 64)
 	prefetch, _ := strconv.ParseInt(result["JUICEFS_PREFETCH"], 10, 64)
-	if buffer == 0 || readahead > buffer || prefetch > 64 {
-		return nil, fmt.Errorf("buffer must be positive, readahead must not exceed the buffer, and prefetch must be at most 64")
+	switch {
+	case buffer == 0:
+		return nil, &CacheSettingError{Setting: "JUICEFS_BUFFER_SIZE_MB", reason: "must be positive"}
+	case readahead > buffer:
+		return nil, &CacheSettingError{Setting: "JUICEFS_MAX_READAHEAD_MB", reason: "must not exceed JUICEFS_BUFFER_SIZE_MB"}
+	case prefetch > 64:
+		return nil, &CacheSettingError{Setting: "JUICEFS_PREFETCH", reason: "must be at most 64"}
 	}
 	return result, nil
 }

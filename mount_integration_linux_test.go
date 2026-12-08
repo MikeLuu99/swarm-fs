@@ -123,6 +123,10 @@ func testMountGatewayIntegration(t *testing.T, backend string) {
 	f.config.Projects["acme"] = p
 	f.save(t)
 	f.start(t)
+	t.Run("batch-reads", func(t *testing.T) { testMountFreeBatchReads(t, f, backend) })
+	if os.Getenv("SWARM_REMOTE_SUITE") == "batch" {
+		return
+	}
 	if backend == "gvisor" {
 		t.Run("mount-free-execution", func(t *testing.T) { testMountFreeExecution(t, f) })
 	}
@@ -139,6 +143,31 @@ func testMountGatewayIntegration(t *testing.T, backend string) {
 		}
 		return c, s
 	}
+	t.Run("project-isolation", func(t *testing.T) {
+		connection, files := connect("alice", f.alice)
+		defer func() { _ = connection.Close() }()
+		defer func() { _ = files.Close() }()
+		if _, err := files.Stat("/frontend"); err != nil {
+			t.Fatal(err)
+		}
+		other := p
+		other.Root = filepath.Join(base, "other-data")
+		other.RunsRoot = filepath.Join(base, "other-runs")
+		other.StateRoot = filepath.Join(p.Root, "frontend", "other-private-state")
+		other.Roles = nil
+		f.config.Projects["other"] = other
+		f.save(t)
+		defer func() {
+			delete(f.config.Projects, "other")
+			f.save(t)
+		}()
+		if _, err := files.Stat("/frontend"); err == nil {
+			t.Fatal("live file session accepted an overlapping project policy")
+		}
+		if _, err := gateway.ReadConfig(f.configFile); err == nil {
+			t.Fatal("overlapping project policy passed configuration validation")
+		}
+	})
 	alice, front := connect("alice", f.alice)
 	defer func() { _ = alice.Close() }()
 	defer func() { _ = front.Close() }()
@@ -163,12 +192,33 @@ func testMountGatewayIntegration(t *testing.T, backend string) {
 		}
 		testManagedPublish(t, f)
 	})
-	if publishOnly {
+	if publishOnly || os.Getenv("SWARM_REMOTE_SUITE") == "regressions" {
 		return
 	}
 	if err := write(front, "/state/MEMORY.md", "alice-checkpoint"); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("unrelated-policy", func(t *testing.T) {
+		prior := f.config.Execution
+		other := p
+		other.RunsRoot = p.RunsRoot + "-other"
+		other.StateRoot = p.StateRoot + "-other"
+		f.config.Projects["other"] = other
+		f.config.Users["alice"].Projects["other"] = []string{"frontend"}
+		if backend == "gvisor" {
+			f.config.Execution = &gateway.ExecutionConfig{Projects: []string{"other"}, MaxSeconds: 5, MaxConcurrent: 1}
+		}
+		f.save(t)
+		t.Cleanup(func() {
+			f.config.Execution = prior
+			delete(f.config.Projects, "other")
+			delete(f.config.Users["alice"].Projects, "other")
+			f.save(t)
+		})
+		if _, err := front.Stat("/state/MEMORY.md"); err != nil {
+			t.Fatalf("unrelated policy changes fenced a live file session: %v", err)
+		}
+	})
 	if err := write(back, "/state/MEMORY.md", "bob-checkpoint"); err != nil {
 		t.Fatal(err)
 	}
@@ -297,60 +347,7 @@ func testMountGatewayIntegration(t *testing.T, backend string) {
 
 	profile := mountclient.Profile{Server: f.address, User: "alice", IdentityFile: f.aliceKeyFile, HostKey: string(ssh.MarshalAuthorizedKey(f.host.PublicKey()))}
 	t.Run("versioned-sftp", func(t *testing.T) {
-		watch, err := f.dial("alice+acme", f.alice)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = watch.Close() }()
-		status, err := watch.NewSession()
-		if err != nil {
-			t.Fatal(err)
-		}
-		output, err := status.StdoutPipe()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := status.Start("watch-access"); err != nil {
-			t.Fatal(err)
-		}
-		var view gateway.AccessView
-		if err := json.NewDecoder(output).Decode(&view); err != nil {
-			t.Fatal(err)
-		}
-		client, err := f.dial("alice+acme", f.alice)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = client.Close() }()
-		session, err := client.NewSession()
-		if err != nil {
-			t.Fatal(err)
-		}
-		input, err := session.StdinPipe()
-		if err != nil {
-			t.Fatal(err)
-		}
-		data, err := session.StdoutPipe()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := session.RequestSubsystem("sftp-views"); err != nil {
-			t.Fatal(err)
-		}
-		fs, err := sftp.NewClientPipe(data, input)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = fs.Close() }()
-		alias := "/v-" + view.Revision + "-" + strings.Repeat("a", 32)
-		if err := write(fs, alias+"/frontend/versioned", "scoped"); err != nil {
-			t.Fatal(err)
-		}
-		for _, path := range []string{"/frontend/source", alias + "/backend/secret", "/v-" + strings.Repeat("0", 64) + "-" + strings.Repeat("a", 32) + "/frontend/source"} {
-			if _, err := fs.Stat(path); err == nil {
-				t.Fatalf("versioned worker exposed unauthorized path: %s", path)
-			}
-		}
+		testVersionedSFTPRestoration(t, f, write)
 	})
 	for _, stop := range []string{"unmount", "cancel", "authorization"} {
 		t.Run("sshfs-"+stop, func(t *testing.T) {
@@ -398,8 +395,15 @@ func testMountGatewayIntegration(t *testing.T, backend string) {
 				t.Fatal(err)
 			}
 			info, err := os.Stat(filepath.Join(mountpoint, "frontend/local"))
-			if err != nil || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) {
-				t.Fatalf("mount ownership was not mapped to the local user: %v %v", info, err)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stat, ok := info.Sys().(*syscall.Stat_t)
+			if !ok {
+				t.Fatalf("expected Linux file metadata, got %T", info.Sys())
+			}
+			if stat.Uid != uint32(os.Getuid()) {
+				t.Fatalf("mount owner UID: got %d, want %d", stat.Uid, os.Getuid())
 			}
 			if data, err := os.ReadFile(filepath.Join(p.Root, "frontend/local")); err != nil || string(data) != "from local mount" {
 				t.Fatalf("mount write not visible: %q %v", data, err)
@@ -450,8 +454,12 @@ func testMountGatewayIntegration(t *testing.T, backend string) {
 			}
 		})
 	}
-	// Policy changes also revoke these direct SFTP clients. Establish fresh
-	// sessions for the remaining protocol revocation and latency checks.
+	// Some role changes leave the other user's session alive. Close these
+	// clients before opening fresh ones for the final revocation checks.
+	_ = front.Close()
+	_ = alice.Close()
+	_ = back.Close()
+	_ = bob.Close()
 	alice, front = connect("alice", f.alice)
 	defer func() { _ = alice.Close() }()
 	defer func() { _ = front.Close() }()
@@ -506,6 +514,155 @@ func testMountGatewayIntegration(t *testing.T, backend string) {
 	}
 }
 
+// Verify the transport fence separately from the mount client's cache behavior.
+func testVersionedSFTPRestoration(t *testing.T, f *gatewayFixture, write func(*sftp.Client, string, string) error) {
+	t.Helper()
+	// A slow watcher ensures the first stale request has to check policy itself.
+	slow := *f
+	slow.pollInterval = time.Hour
+	slow.start(t)
+	f = &slow
+	open := func(nonce string) (*ssh.Client, *sftp.Client, string) {
+		t.Helper()
+		watch, err := f.dial("alice+acme", f.alice)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = watch.Close() }()
+		status, err := watch.NewSession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		output, err := status.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := status.Start("watch-access"); err != nil {
+			t.Fatal(err)
+		}
+		var view gateway.AccessView
+		if err := json.NewDecoder(output).Decode(&view); err != nil {
+			t.Fatal(err)
+		}
+
+		conn, err := f.dial("alice+acme", f.alice)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		session, err := conn.NewSession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		input, err := session.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := session.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := session.RequestSubsystem("sftp-views"); err != nil {
+			t.Fatal(err)
+		}
+		fs, err := sftp.NewClientPipe(data, input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = fs.Close() })
+		return conn, fs, "/v-" + view.Revision + "-" + strings.Repeat(nonce, 32)
+	}
+	waitForFence := func(conn *ssh.Client) {
+		t.Helper()
+		closed := make(chan struct{})
+		go func() {
+			_ = conn.Wait()
+			close(closed)
+		}()
+		select {
+		case <-closed:
+		case <-time.After(5 * time.Second):
+			t.Fatal("policy watcher did not fence the SFTP connection")
+		}
+	}
+	assertRead := func(fs *sftp.Client, name, want string) {
+		t.Helper()
+		handle, err := fs.Open(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = handle.Close() }()
+		data, err := io.ReadAll(handle)
+		if err != nil || string(data) != want {
+			t.Fatalf("read %s: got %q (%v), want %q", name, data, err, want)
+		}
+	}
+
+	original := f.config.Projects["acme"].Roles["frontend"][0]
+	t.Cleanup(func() {
+		f.config.Projects["acme"].Roles["frontend"][0] = original
+		f.save(t)
+	})
+	conn, fs, alias := open("a")
+	const file = "/frontend/versioned"
+	for _, name := range []string{"/frontend/source", alias + "/backend/secret", "/v-" + strings.Repeat("0", 64) + "-" + strings.Repeat("a", 32) + "/frontend/source"} {
+		if _, err := fs.Stat(name); err == nil {
+			t.Fatalf("versioned worker exposed unauthorized path: %s", name)
+		}
+	}
+	if err := write(fs, alias+file, "scoped"); err != nil {
+		t.Fatal(err)
+	}
+	handle, err := fs.OpenFile(alias+file, os.O_RDWR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = handle.Close() })
+	if _, err := handle.WriteAt([]byte("scoped"), 0); err != nil {
+		t.Fatalf("precondition: old handle could not write: %v", err)
+	}
+
+	assertFenced := func() {
+		t.Helper()
+		if n, err := handle.WriteAt([]byte("bad"), 0); n != 0 || err == nil {
+			t.Fatalf("old handle wrote after fence: n=%d err=%v", n, err)
+		}
+		if n, err := handle.ReadAt(make([]byte, 1), 0); n != 0 || err == nil {
+			t.Fatalf("old handle read after fence: n=%d err=%v", n, err)
+		}
+		if _, err := fs.Stat(alias + file); err == nil {
+			t.Fatal("fenced connection accepted its old alias")
+		}
+	}
+
+	f.config.Projects["acme"].Roles["frontend"][0].Writable = false
+	f.save(t)
+	assertFenced()
+	waitForFence(conn)
+	readOnlyConn, readOnly, reducedAlias := open("b")
+	assertRead(readOnly, reducedAlias+file, "scoped")
+	if _, err := readOnly.Stat(alias + file); err == nil {
+		t.Fatal("read-only worker accepted the old writable revision")
+	}
+	if err := write(readOnly, reducedAlias+file, "bad"); err == nil {
+		t.Fatal("read-only worker accepted a truncating write")
+	}
+	assertRead(readOnly, reducedAlias+file, "scoped")
+
+	f.config.Projects["acme"].Roles["frontend"][0] = original
+	f.save(t)
+	if _, err := readOnly.Stat(reducedAlias + file); err == nil {
+		t.Fatal("old read-only worker accepted a request after policy restoration")
+	}
+	waitForFence(readOnlyConn)
+	_, restored, restoredAlias := open("c")
+	if err := write(restored, restoredAlias+file, "restored"); err != nil {
+		t.Fatalf("fresh worker did not recover write access: %v", err)
+	}
+	assertFenced()
+	assertRead(restored, restoredAlias+file, "restored")
+}
+
 // Every transition uses the same SSHFS process and mountpoint. Reopening a file
 // is allowed; recreating the mount to pick up a new policy is the regression.
 func testMountedAuthorizationChanges(t *testing.T, f *gatewayFixture, mountpoint string) {
@@ -549,6 +706,7 @@ func testMountedAuthorizationChanges(t *testing.T, f *gatewayFixture, mountpoint
 		t.Fatal("initial frontend-only listing is incorrect")
 	}
 	checkWriter := mountedHandleProbe(t, frontend, `exec 3<> "$1"; printf frontend >&3`, `printf forbidden >&3`)
+	checkWriterAfterRestore := mountedHandleProbe(t, frontend, `exec 3<> "$1"; printf frontend >&3`, `printf forbidden >&3`)
 	// Change an existing role grant without changing the identity's membership.
 	f.config.Projects["acme"].Roles["frontend"][0].Writable = false
 	f.save(t)
@@ -606,8 +764,14 @@ func testMountedAuthorizationChanges(t *testing.T, f *gatewayFixture, mountpoint
 		if err != nil {
 			return false
 		}
-		return file.Close() == nil
+		_, writeErr := io.WriteString(file, "frontend")
+		closeErr := file.Close()
+		return writeErr == nil && closeErr == nil
 	})
+	checkWriterAfterRestore()
+	if !readable(frontend, "frontend") {
+		t.Fatal("old mount handle changed file contents after restoration")
+	}
 }
 
 // Keep mount handles in a separate client process. The gateway shares this test

@@ -78,6 +78,68 @@ func TestPolicy(t *testing.T) {
 	}
 }
 
+// Each two-bit field describes the grant for one directory: absent, read-only,
+// writable, or contradictory. Other agents' roles still exist in the policy.
+func FuzzPolicyGrantAuthority(f *testing.F) {
+	for _, seed := range [][2]uint8{{0, 6}, {6, 9}, {9, 6}, {5, 10}, {7, 5}, {13, 5}, {10, 10}} {
+		f.Add(seed[0], seed[1])
+	}
+	f.Fuzz(func(t *testing.T, alice, bob uint8) {
+		p := testPolicy(t)
+		p.Roles = map[string][]Grant{}
+		p.Agents = map[string][]string{}
+		dirs := [2]string{"frontend", "backend"}
+		for _, agent := range []struct {
+			name string
+			bits uint8
+		}{{"alice", alice}, {"bob", bob}} {
+			for i, dir := range dirs {
+				for bit, mode := range []string{"read", "write"} {
+					if agent.bits&(1<<(2*i+bit)) == 0 {
+						continue
+					}
+					role := dir + "-" + mode
+					p.Roles[role] = []Grant{{Path: dir, Target: "/project/" + dir, Writable: bit == 1}}
+					p.Agents[agent.name] = append(p.Agents[agent.name], role)
+				}
+			}
+		}
+
+		spec, run, err := p.Prepare("alice", []string{"/bin/sh"})
+		front, back := alice&3, (alice>>2)&3
+		if front|back == 0 || front == 3 || back == 3 {
+			if err == nil || run != "" || len(spec.Mounts) != 0 {
+				t.Fatalf("invalid authority produced mounts or a run: %v %q %v", spec.Mounts, run, err)
+			}
+			return
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]Mount{
+			"/work":   {Source: filepath.Join(run, "work"), Target: "/work", Writable: true},
+			"/output": {Source: filepath.Join(run, "output"), Target: "/output", Writable: true},
+		}
+		for i, mode := range []uint8{front, back} {
+			if mode != 0 {
+				dir := dirs[i]
+				target := "/project/" + dir
+				want[target] = Mount{Source: filepath.Join(p.Root, dir), Target: target, Writable: mode == 2}
+			}
+		}
+		for _, got := range spec.Mounts {
+			expected, ok := want[got.Target]
+			if !ok || got != expected {
+				t.Fatalf("unexpected mount for alice (%04b; bob %04b): %+v", alice&15, bob&15, got)
+			}
+			delete(want, got.Target)
+		}
+		if len(want) != 0 {
+			t.Fatalf("missing mounts: %+v", want)
+		}
+	})
+}
+
 func TestPolicyRejects(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

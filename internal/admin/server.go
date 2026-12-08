@@ -513,6 +513,7 @@ func secret() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(data), err
 }
 
+// CONTRACT: encoding/json.Decoder.Decode fills the destination pointer supplied by each handler.
 func decode(w http.ResponseWriter, r *http.Request, value any) bool {
 	if r.Header.Get("Content-Type") != "application/json" {
 		fail(w, http.StatusUnsupportedMediaType, "Send application/json.")
@@ -531,6 +532,7 @@ func decode(w http.ResponseWriter, r *http.Request, value any) bool {
 	return true
 }
 
+// CONTRACT: encoding/json.Encoder.Encode accepts each handler's response type.
 func writeJSON(w http.ResponseWriter, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(value)

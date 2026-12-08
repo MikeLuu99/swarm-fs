@@ -26,6 +26,7 @@ import (
 
 	"github.com/MikeLuu99/swarm-fs/internal/mcpserver"
 	"github.com/MikeLuu99/swarm-fs/pkg/client"
+	"github.com/MikeLuu99/swarm-fs/pkg/protocol"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -76,13 +77,24 @@ func testMCPFilesAndExecution(t *testing.T, f *gatewayFixture) {
 			t.Fatalf("private image shared: %+v", r)
 		}
 	})
-	a := fixtureMCP(t, alice, mcpserver.Groups{Files: true, Exec: true})
-	b := fixtureMCP(t, bob, mcpserver.Groups{Files: true, Exec: true})
+	a := fixtureMCP(t, alice, mcpserver.Groups{Files: true, Exec: true, Publish: true})
+	b := fixtureMCP(t, bob, mcpserver.Groups{Files: true, Exec: true, Publish: true})
 	if r, failed := mcpCall[mcpserver.Changed](t, a, "swarm_fs_write", map[string]any{"path": "/frontend/mcp-artifact", "content": "shared over MCP"}); failed {
 		t.Fatal(r)
 	}
 	if data, err := bob.ReadFile(t.Context(), "/frontend/mcp-artifact", 64); err != nil || string(data) != "shared over MCP" {
 		t.Fatalf("SDK/MCP read differs: %q %v", data, err)
+	}
+	put := map[string]any{"draft": "/frontend/mcp-artifact", "path": "/frontend/mcp-published", "expected": 0, "request_id": "mcp-first"}
+	if r, failed := mcpCall[protocol.PublishResponse](t, a, "swarm_publish_put", put); failed || r.Result.Event == nil || r.Result.Event.Actor != "alice" {
+		t.Fatalf("MCP publish: %+v", r)
+	}
+	if r, failed := mcpCall[protocol.PublishResponse](t, b, "swarm_publish_get", map[string]any{"path": put["path"]}); failed || string(r.Result.Data) != "shared over MCP" {
+		t.Fatalf("MCP publish read: %+v", r)
+	}
+	put["request_id"] = "mcp-stale"
+	if r, failed := mcpCall[protocol.PublishResponse](t, a, "swarm_publish_put", put); !failed || r.Error == nil || r.Error.Code != "conflict" || r.Error.OutcomeUnknown {
+		t.Fatalf("MCP publish conflict: %+v", r)
 	}
 	if r, failed := mcpCall[mcpserver.FileContent](t, b, "swarm_fs_read", map[string]any{"path": "/frontend/mcp-artifact"}); failed || r.Result.Content != "shared over MCP" {
 		t.Fatal(r)

@@ -61,6 +61,8 @@ buffer must be positive; readahead must not exceed it; prefetch is capped at 64.
 The free-space ratio must be strictly between zero and one, with at most six
 decimal places. These are conservative prototype defaults, not workload-tuned
 performance recommendations. The helper validates settings before starting a mount.
+During `host init` and cache opt-in, the CLI identifies the invalid setting
+without printing its value.
 
 Disk cache limits are upstream admission/eviction targets and can temporarily
 overshoot; they are not filesystem quotas. The buffer is not a cap on the whole

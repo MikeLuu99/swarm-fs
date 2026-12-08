@@ -28,8 +28,11 @@ import (
 	"io"
 	"net"
 	"os"
+	"path"
 	"regexp"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/MikeLuu99/swarm-fs/pkg/protocol"
 	"github.com/pkg/sftp"
@@ -125,15 +128,8 @@ func (c *Client) ReadFile(ctx context.Context, name string, maxBytes int64) ([]b
 	}
 	var data []byte
 	err := c.WithFiles(ctx, func(files *sftp.Client) error {
-		file, err := files.Open(name)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = file.Close() }()
-		data, err = io.ReadAll(io.LimitReader(file, maxBytes+1))
-		if err == nil && int64(len(data)) > maxBytes {
-			return fmt.Errorf("file exceeds read limit; use streaming")
-		}
+		var err error
+		data, err = readFile(files, name, maxBytes)
 		return err
 	})
 	if err != nil {
@@ -142,15 +138,77 @@ func (c *Client) ReadFile(ctx context.Context, name string, maxBytes int64) ([]b
 	return data, nil
 }
 
+const (
+	MaxReadBatchPaths = 64
+	MaxReadBatchBytes = 1 << 20
+)
+
+// ValidateReadBatch checks limits and paths in the remote SFTP view before connecting.
+func ValidateReadBatch(names []string, maxBytes int64) error {
+	if len(names) == 0 || len(names) > MaxReadBatchPaths || maxBytes < 1 || maxBytes > MaxReadBatchBytes {
+		return fmt.Errorf("batch requires 1..%d paths and a total byte limit of 1..%d", MaxReadBatchPaths, MaxReadBatchBytes)
+	}
+	for _, name := range names {
+		if len(name) > 4096 || !utf8.ValidString(name) || strings.ContainsRune(name, 0) || !path.IsAbs(name) || path.Clean(name) != name {
+			return fmt.Errorf("batch paths must be clean absolute paths in the remote SFTP view")
+		}
+	}
+	return nil
+}
+
+// ReadFiles reads files in input order using one authorized SFTP session. The
+// total returned bytes are limited to maxBytes. Any failure discards the batch.
+func (c *Client) ReadFiles(ctx context.Context, names []string, maxBytes int64) ([][]byte, error) {
+	if err := ValidateReadBatch(names, maxBytes); err != nil {
+		return nil, err
+	}
+	data := make([][]byte, len(names))
+	err := c.WithFiles(ctx, func(files *sftp.Client) error {
+		remaining := maxBytes
+		for i, name := range names {
+			content, err := readFile(files, name, remaining)
+			if err != nil {
+				return fmt.Errorf("read %q: %w", name, err)
+			}
+			data[i] = content
+			remaining -= int64(len(content))
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+func readFile(files *sftp.Client, name string, maxBytes int64) ([]byte, error) {
+	file, err := files.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	data, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
+	if err == nil && int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("file exceeds read limit; use streaming")
+	}
+	return data, err
+}
+
 // WriteFile creates or truncates a permitted file. An error may leave a partial
 // write; it is never retried automatically. Use WithFiles for explicit staging.
 func (c *Client) WriteFile(ctx context.Context, name string, data []byte) error {
+	return c.WriteFileFrom(ctx, name, bytes.NewReader(data))
+}
+
+// WriteFileFrom streams a file through an authorized SFTP session. The caller
+// owns the reader and must unblock it on cancellation if it can block.
+func (c *Client) WriteFileFrom(ctx context.Context, name string, source io.Reader) error {
 	return c.WithFiles(ctx, func(files *sftp.Client) error {
 		file, err := files.OpenFile(name, os.O_CREATE|os.O_TRUNC|os.O_WRONLY)
 		if err != nil {
 			return err
 		}
-		_, err = file.Write(data)
+		_, err = io.Copy(file, source)
 		return errors.Join(err, file.Close())
 	})
 }
@@ -195,15 +253,16 @@ func (b *responseBuffer) Write(p []byte) (int, error) {
 	return b.Buffer.Write(p)
 }
 
-func (c *Client) rpc(ctx context.Context, command string, request, response any) error {
+// CONTRACT: encoding/json.Marshal encodes each command's request type, and encoding/json.Unmarshal fills its response pointer.
+func (c *Client) rpc(ctx context.Context, command string, request, response any) (dispatched bool, err error) {
 	data, err := json.Marshal(request)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if len(data) > protocol.MaxBoardRequestBytes {
-		return fmt.Errorf("RPC request exceeds limit")
+		return false, fmt.Errorf("RPC request exceeds limit")
 	}
-	return c.withSSH(ctx, func(remote *ssh.Client) error {
+	err = c.withSSH(ctx, func(remote *ssh.Client) error {
 		session, err := remote.NewSession()
 		if err != nil {
 			return err
@@ -213,16 +272,22 @@ func (c *Client) rpc(ctx context.Context, command string, request, response any)
 		session.Stdin = bytes.NewReader(data)
 		session.Stdout = &output
 		session.Stderr = io.Discard
-		if err := session.Run(command); err != nil {
+		// SSH starts copying the request body only after Start succeeds.
+		if err := session.Start(command); err != nil {
+			return err
+		}
+		dispatched = true
+		if err := session.Wait(); err != nil {
 			return err
 		}
 		return json.Unmarshal(output.Bytes(), response)
 	})
+	return dispatched, err
 }
 
 func (c *Client) Board(ctx context.Context, request BoardRequest) (BoardResponse, error) {
 	var response BoardResponse
-	err := c.rpc(ctx, "board", request, &response)
+	_, err := c.rpc(ctx, "board", request, &response)
 	if err == nil && response.Error != "" {
 		err = errors.New(response.Error)
 	}
@@ -234,12 +299,34 @@ func (c *Client) Board(ctx context.Context, request BoardRequest) (BoardResponse
 // committed. The server must explicitly enable execution for this project.
 func (c *Client) Run(ctx context.Context, request RunRequest) (RunResult, error) {
 	var response RunResult
-	err := c.rpc(ctx, "run", request, &response)
-	if err == nil && response.Error != "" {
-		err = errors.New(response.Error)
+	dispatched, err := c.rpc(ctx, "run", request, &response)
+	if response.Error != "" {
+		if response.Code == "" {
+			response.Code, response.Outcome = "remote_error", protocol.RunUnknown
+		}
+		return response, &RunError{Code: response.Code, Outcome: response.Outcome, Message: response.Error}
 	}
-	return response, err
+	if err != nil && response.Outcome == "" {
+		response.Code, response.Outcome, response.ExitCode = "transport_error", protocol.RunUnknown, -1
+		if !dispatched {
+			response.Code, response.Outcome = "dispatch_failed", protocol.RunNotStarted
+		}
+		response.Error = err.Error()
+		return response, &RunError{Code: response.Code, Outcome: response.Outcome, Message: response.Error, cause: err}
+	}
+	if response.Outcome == "" {
+		response.Outcome = protocol.RunFinished
+	}
+	return response, nil
 }
+
+type RunError struct {
+	Code, Outcome, Message string
+	cause                  error
+}
+
+func (e *RunError) Error() string { return e.Message }
+func (e *RunError) Unwrap() error { return e.cause }
 
 // Publish performs an explicit operation on versioned artifacts.
 func (c *Client) Publish(ctx context.Context, request protocol.PublishRequest) (protocol.PublishResponse, error) {
@@ -247,9 +334,14 @@ func (c *Client) Publish(ctx context.Context, request protocol.PublishRequest) (
 	if err := request.Validate(); err != nil {
 		return response, err
 	}
-	err := c.rpc(ctx, "publish", request, &response)
+	_, err := c.rpc(ctx, "publish", request, &response)
 	if err == nil && response.Error != "" {
-		err = errors.New(response.Error)
+		err = &PublishError{Code: response.Error}
 	}
 	return response, err
 }
+
+// PublishError is a response from the gateway, including a version conflict.
+type PublishError struct{ Code string }
+
+func (e *PublishError) Error() string { return e.Code }

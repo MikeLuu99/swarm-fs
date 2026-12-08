@@ -17,6 +17,8 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -24,11 +26,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/MikeLuu99/swarm-fs/internal/mountclient"
 	"github.com/MikeLuu99/swarm-fs/internal/publishstore"
 	"github.com/MikeLuu99/swarm-fs/pkg/protocol"
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/sys/unix"
 )
 
 func TestNeonR2PublishPersistenceIntegration(t *testing.T) {
@@ -84,6 +88,50 @@ func testManagedPublish(t *testing.T, fixture *gatewayFixture) {
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("upload-sources", func(t *testing.T) {
+		size := 128 << 10
+		if os.Getenv("SWARM_REMOTE_TEST") == "1" {
+			size = 1024
+		}
+		payload := bytes.Repeat([]byte{0xff, 0, 0x41, 0x42}, size)
+		input := filepath.Join(t.TempDir(), "upload.bin")
+		if err := os.WriteFile(input, payload, 0600); err != nil {
+			t.Fatal(err)
+		}
+		alice := fixtureClient(t, fixture, "alice", fixture.alice)
+		for _, source := range []string{input, "-"} {
+			cmd := exec.CommandContext(t.Context(), os.Getenv("ANTONFS_TEST_BINARY"), "fs", "write", "--profile", path,
+				"--body-file", source, "acme", "/frontend/upload.bin")
+			if source == "-" {
+				cmd.Stdin = bytes.NewReader(payload)
+			}
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("streamed write: %v: %s", err, out)
+			}
+			got, err := alice.ReadFile(t.Context(), "/frontend/upload.bin", int64(len(payload)))
+			if err != nil || !bytes.Equal(got, payload) {
+				t.Fatalf("binary upload did not persist: %d bytes, %v", len(got), err)
+			}
+		}
+		fifo := filepath.Join(t.TempDir(), "upload.pipe")
+		if err := unix.Mkfifo(fifo, 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, source := range []string{filepath.Dir(input), fifo} {
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			cmd := exec.CommandContext(ctx, os.Getenv("ANTONFS_TEST_BINARY"), "fs", "write", "--profile", path,
+				"--timeout", "100ms", "--body-file", source, "acme", "/frontend/upload.bin")
+			out, err := cmd.CombinedOutput()
+			cancel()
+			if err == nil || !bytes.Contains(out, []byte("requires a regular file")) {
+				t.Fatalf("invalid upload source: %v: %s", err, out)
+			}
+			got, err := alice.ReadFile(t.Context(), "/frontend/upload.bin", int64(len(payload)))
+			if err != nil || !bytes.Equal(got, payload) {
+				t.Fatalf("invalid upload changed destination: %d bytes, %v", len(got), err)
+			}
+		}
+	})
 	args := []string{"publish", "put", "--profile", path, "--expect", "0", "--request-id", "report-v1", "--run-id", "run-1",
 		"acme", "/frontend/draft", "/frontend/report"}
 	for range 2 {

@@ -87,6 +87,7 @@ The gateway and Linux tests exercise aliases, board independence, read-only
 peers, and real CLI publication and retry over JuiceFS.
 
 ```sh
+make verify
 go test ./internal/publishstore -run '^$' -fuzz '^FuzzPublishHistory$' -fuzztime=1000x
 DOCKER_CONTEXT=orbstack make test-linux
 ```
@@ -120,22 +121,8 @@ versions per path. The model abstracts each atomic filesystem commit
 as one transition. It models observed and stale version numbers. The Go
 generator also tests future version numbers and exact replay receipts.
 
-Set `TLA2TOOLS_JAR` to the absolute path of `tla2tools.jar` from the
-[TLA+ releases](https://github.com/tlaplus/tlaplus/releases). Run from the
-repository root so the temporary directory receives the model and configs.
-
-```sh
-model_dir=$(mktemp -d)
-cp verification/Publish.tla verification/Publish*.cfg "$model_dir"
-(
-  cd "$model_dir" || exit
-  java -cp "$TLA2TOOLS_JAR" tlc2.TLC -config Publish.cfg Publish
-  # Expected invariant violations in these two controls.
-  java -cp "$TLA2TOOLS_JAR" tlc2.TLC -config PublishNoCAS.cfg Publish
-  java -cp "$TLA2TOOLS_JAR" tlc2.TLC -config PublishNoGrant.cfg Publish
-)
-```
-
-The recorded check explored 1,008,912 distinct states and passed. Disabling
+CI and `make verify` require `Publish.cfg` to pass and the two negative
+controls to report `VersionChain` and `AuthorizedAtCommit`, respectively.
+The full check explored 1,008,912 distinct states and passed. Disabling
 the version check let two staged writers both claim version 1. Disabling
 the grant check let an actor stage a draft, lose its grant, then commit.

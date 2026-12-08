@@ -1,0 +1,12 @@
+{
+  "host": "Apple M4, macOS 15.7.2, Apple Virtualization with nested KVM",
+  "linux_host": "ARM64 Alpine Linux 6.18.60-0-virt, 4 vCPUs, 3072 MiB",
+  "guest": "ARM64 Alpine Linux 6.18.60-0-virt, 1 vCPU, 512 MiB",
+  "firecracker": "v1.18.0",
+  "gvisor": "release-20261123.1",
+  "git_head": "2719422aff9bc53d89dd3263c625e80023692997",
+  "git_working_tree_dirty": true,
+  "payload_bytes": 4096,
+  "storage": "Disposable JuiceFS with SQLite metadata and local file objects backed by Linux tmpfs",
+  "kernel_image_sha256": "a2cecb9b6fdbd83e87bd43c8040de67300d5b8dde1fc50c34714faa272888f17"
+}

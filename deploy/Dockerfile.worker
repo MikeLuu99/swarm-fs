@@ -18,6 +18,7 @@ RUN go mod download
 COPY *.go ./
 COPY pkg ./pkg
 COPY internal ./internal
+COPY scripts/storageconfig.go scripts/storage-urls.sh ./scripts/
 ARG SWARM_FS_VERSION=dev
 RUN CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags "-X main.releaseVersion=$SWARM_FS_VERSION" -o /out/anton-fs .
 

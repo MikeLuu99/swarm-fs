@@ -20,15 +20,30 @@ bin/swarm-fs fs ls PROJECT /
 bin/swarm-fs fs mkdir PROJECT /frontend/research
 bin/swarm-fs fs write --body 'Shared findings' PROJECT /frontend/research/context.md
 bin/swarm-fs fs read PROJECT /frontend/research/context.md
-bin/swarm-fs fs rename PROJECT /frontend/research/context.md /frontend/research/findings.md
+bin/swarm-fs fs rename --replace PROJECT /frontend/research/context.md /frontend/research/findings.md
 bin/swarm-fs board post --request-id research-ready --body 'findings.md is ready' PROJECT
 bin/swarm-fs board read --after 0 PROJECT
 ```
 
 All file commands accept `--profile FILE` and a positive `--timeout` (default
 30 seconds). `fs rm PROJECT PATH` removes one file, without recursive deletion.
+
+```sh
+swarm-fs fs read-many acme /frontend/README.md /frontend/TODO.md
+```
+
+`read-many` reads up to 64 clean absolute paths from the same project through one
+SFTP session. It prints a JSON array in request order with `path`, `content`,
+`encoding` (`utf8` or `base64`), and `bytes` for each file. The default total
+payload limit is 64 KiB. Set `--max-bytes` before the project to raise it to
+at most 1 MiB. A failure returns no file contents.
+
 `write --body ''` creates an empty file. Writes create or truncate and may leave a
-partial file on error. Use the SDK for streaming and explicit staged writes.
+partial file on error. Use `fs write --body-file ./checkpoint.bin PROJECT /frontend/checkpoint.bin`
+to stream a regular local file, or `--body-file -` to stream standard input.
+The CLI rejects directories, named pipes, and other special files before opening
+the destination. Use a temporary
+destination and an explicit rename when readers need a complete file.
 Rename defaults to atomic no-replace. gVisor shared mounts reject this operation;
 use `fs rename --replace PROJECT SOURCE DESTINATION` for explicit POSIX rename,
 which can overwrite the destination. There is no unsafe automatic fallback.
@@ -65,7 +80,8 @@ func main() {
 }
 ```
 
-Use `ReadFile(ctx, path, maxBytes)` for a bounded read, `ReadDir` for directory
+Use `ReadFile(ctx, path, maxBytes)` for a bounded read, `ReadFiles(ctx, paths,
+maxBytes)` for a bounded batch in one session, `ReadDir` for directory
 entries, `MkdirAll`, `Rename` (no-replace), `PosixRename` (explicit replacement),
 and `Remove` for basic changes, or
 `WithFiles(ctx, func(*sftp.Client) error)` for grouped operations,
@@ -96,13 +112,15 @@ can add this top-level setting to a gateway configuration:
 ```json
 "Execution": {
   "Projects": ["acme"],
+  "Roles": {"acme": ["trainer"]},
   "MaxSeconds": 300,
   "MaxConcurrent": 2
 }
 ```
 
-Execution is disabled when `Execution` is absent. Every member of an explicitly
-listed project can execute with their own role grants. `Runner.Type` must be
+Execution is disabled when `Execution` is absent. Members of a listed project
+can execute with their own grants. The optional `Roles` map requires membership
+in at least one listed role for each project it names. `Runner.Type` must be
 `gvisor`; the duration must fit `MaxSessionSeconds`, and concurrency must fit
 `MaxConnections`. This does not convert an existing Bubblewrap worker or change
 live configuration automatically. The dashboard does not edit this setting.
@@ -144,6 +162,14 @@ for failure. Setup failures use generic RPC errors; captured stderr can include
 runtime diagnostics. The trusted worker logs setup details and run directories.
 `RunID` identifies the
 retained run directory for administrator inspection.
+
+Use `exec --json` for machine-readable execution results. `code` distinguishes
+`busy`, `execution_disabled`, `permission_denied`, and other errors. `outcome`
+reports `not_started` when local validation, dispatch, or gateway admission
+fails before execution. For example, a missing profile emits `profile_error`
+and a failed SSH connection emits `dispatch_failed`. `finished` indicates
+success. `unknown` indicates that execution may have committed changes.
+The Go SDK includes the same fields and exposes `*client.RunError` for failures.
 
 Disconnect, context cancellation, session expiry, or timeout terminates execution
 and descendants. A transport failure can occur after filesystem writes commit;

@@ -23,8 +23,8 @@ import (
 	"errors"
 	"io"
 	"os/exec"
+	"path"
 	"path/filepath"
-	"slices"
 	"sync"
 	"time"
 
@@ -67,7 +67,7 @@ func (b *outputBuffer) Write(p []byte) (int, error) {
 }
 
 func (s Server) execute(ctx context.Context, a access, key ssh.PublicKey, ch ssh.Channel) {
-	result := protocol.RunResult{ExitCode: -1}
+	result := protocol.RunResult{ExitCode: -1, Outcome: protocol.RunNotStarted}
 	defer func() {
 		err := json.NewEncoder(ch).Encode(result)
 		sendExit(ch, err)
@@ -80,31 +80,31 @@ func (s Server) execute(ctx context.Context, a access, key ssh.PublicKey, ch ssh
 	stopped := stop()
 	cancel()
 	if err != nil || !stopped || ctx.Err() != nil {
-		result.Error = "invalid or expired execution request"
+		result.Code, result.Error = "invalid_argument", "invalid or expired execution request"
 		return
 	}
 	cfg, err := s.sessionConfig(a, key)
-	if err != nil {
-		result.Error = "execution authorization changed; reconnect"
+	if err != nil || cfg.executionFor(a) != a.execution {
+		result.Code, result.Error = "permission_denied", "execution authorization changed; reconnect"
 		return
 	}
-	e := cfg.Execution
-	if e == nil || !slices.Contains(e.Projects, a.project) {
-		result.Error = "execution is not enabled for this project"
+	e := a.execution
+	if e.maxSeconds == 0 {
+		result.Code, result.Error = "execution_disabled", "execution is not enabled for this identity in this project"
 		return
 	}
-	if len(request.Command) == 0 || request.TimeoutSeconds < 0 || request.TimeoutSeconds > e.MaxSeconds {
-		result.Error = "command and duration must satisfy the execution policy"
+	if len(request.Command) == 0 || !path.IsAbs(request.Command[0]) || request.TimeoutSeconds < 0 || request.TimeoutSeconds > e.maxSeconds {
+		result.Code, result.Error = "invalid_argument", "command and duration must satisfy the execution policy"
 		return
 	}
-	if s.executions == nil || !s.executions.acquire(e.MaxConcurrent) {
-		result.Error = "execution capacity is busy; request was not queued"
+	if s.executions == nil || !s.executions.acquire(e.maxConcurrent) {
+		result.Code, result.Error = "busy", "execution capacity is busy; request was not queued"
 		return
 	}
 	defer s.executions.release()
 	seconds := request.TimeoutSeconds
 	if seconds == 0 {
-		seconds = e.MaxSeconds
+		seconds = e.maxSeconds
 	}
 	runCtx, cancelRun := context.WithTimeout(ctx, time.Duration(seconds)*time.Second)
 	defer cancelRun()
@@ -114,13 +114,17 @@ func (s Server) execute(ctx context.Context, a access, key ssh.PublicKey, ch ssh
 	}
 	if err != nil {
 		s.Log.Printf("execution preparation failed user=%s project=%s run=%s: %v", a.user, a.project, dir, err)
-		result.Error = "execution setup failed"
+		result.Code, result.Error = "setup_failed", "execution setup failed"
 		return
 	}
 	// Prepare can touch storage. Recheck immediately before starting native code.
 	cfg, err = s.sessionConfig(a, key)
-	if err != nil || runCtx.Err() != nil {
-		result.Error = "execution authorization changed or deadline expired"
+	if err != nil || cfg.executionFor(a) != a.execution {
+		result.Code, result.Error = "permission_denied", "execution authorization changed before startup"
+		return
+	}
+	if runCtx.Err() != nil {
+		result.Code, result.Error = "cancelled", "execution cancelled before startup"
 		return
 	}
 	var stdout, stderr outputBuffer
@@ -130,14 +134,16 @@ func (s Server) execute(ctx context.Context, a access, key ssh.PublicKey, ch ssh
 	result.Truncated = stdout.truncated || stderr.truncated
 	if err == nil {
 		result.ExitCode = 0
+		result.Outcome = protocol.RunFinished
 	} else {
-		result.Error = "sandbox execution failed"
+		result.Outcome = protocol.RunUnknown
+		result.Code, result.Error = "execution_failed", "sandbox execution failed"
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
 			result.ExitCode = exit.ExitCode()
 		}
 		if runCtx.Err() != nil {
-			result.Error = "execution cancelled or deadline expired"
+			result.Code, result.Error = "cancelled", "execution cancelled or deadline expired"
 		}
 		s.Log.Printf("execution ended user=%s project=%s run=%s: %v", a.user, a.project, dir, err)
 	}

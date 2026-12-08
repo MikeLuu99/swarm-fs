@@ -169,7 +169,10 @@ func TestSFTPFilesAndConfinement(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		owner := info.Sys().(*sftp.FileStat)
+		owner, ok := info.Sys().(*sftp.FileStat)
+		if !ok {
+			t.Fatalf("expected SFTP file metadata, got %T", info.Sys())
+		}
 		if owner.UID != uint32(uid) || owner.GID != uint32(gid) || info.Mode().Perm() != 0600 {
 			t.Fatal("ownership request unexpectedly changed metadata")
 		}

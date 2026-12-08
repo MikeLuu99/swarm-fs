@@ -19,6 +19,7 @@ package mountclient
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -176,14 +177,20 @@ func TestManagedCleanupNeverRecursesThroughTransport(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	err := mountViews(ctx, Profile{User: "agent"}, "project", public, "unused", io.Discard, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "transport cleanup failed") {
+	var cleanup *transportCleanupError
+	if !errors.As(err, &cleanup) {
 		t.Fatalf("unexpected cleanup result: %v", err)
 	}
 	roots, err := filepath.Glob(filepath.Join(home, ".swarm-fs-mount-*"))
 	if err != nil || len(roots) != 1 {
 		t.Fatalf("transport metadata not preserved: %v %v", roots, err)
 	}
-	if data, err := os.ReadFile(filepath.Join(roots[0], "fs", "sentinel")); err != nil || string(data) != "kept" {
+	transport := filepath.Join(roots[0], "fs")
+	var remove *os.PathError
+	if cleanup.path != transport || !errors.As(cleanup, &remove) || remove.Path != transport {
+		t.Fatalf("expected cleanup failure for %s, got %v", transport, cleanup)
+	}
+	if data, err := os.ReadFile(filepath.Join(transport, "sentinel")); err != nil || string(data) != "kept" {
 		t.Fatal("cleanup recursively deleted transport contents")
 	}
 	if info, err := os.Lstat(public); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {

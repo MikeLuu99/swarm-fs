@@ -132,6 +132,67 @@ ends on disconnect, cancellation, session expiry, revocation, or timeout. Detach
 training jobs, GPUs, distributed training coordination, and persistent kernels
 remain future compute integrations.
 
+### Record a run manifest
+
+Use `experiment init` to reserve a new output directory and write `run.json`.
+The parent directory must already exist and be writable by your profile. Supply
+the same profile when you start training.
+
+```sh
+run=/experiments/baseline-01
+swarm-fs experiment init --code-revision "$(git rev-parse HEAD)" \
+  --dataset /datasets/train.csv --lock /code/requirements.lock \
+  --seed 42 --checkpoint checkpoint.npz ml-project "$run"
+swarm-fs exec --timeout 60s ml-project -- /usr/local/bin/python \
+  /project/code/train.py --data /project/datasets/train.csv \
+  --output "/project$run"
+swarm-fs fs read --profile reviewer.json ml-project "$run/run.json"
+```
+
+The CLI prints the manifest after storing it. The manifest records input paths
+and SHA-256 digests using the SFTP view. The execution example adds `/project`
+when passing paths to the guest. Your training code uses its own flags or reads
+`run.json` for the recorded seed, inputs, and checkpoint location. Select an
+existing checkpoint and pass `--resume` for the training example above.
+
+For a large dataset, supply its previously computed digest with
+`--dataset-sha256` to avoid reading its contents over SFTP during setup. The
+manifest labels supplied digests with `verified: false`. For a computed digest,
+the client streams the file through an authorized session. Use stable versions
+of your inputs so the recorded digests can be checked on a later run.
+
+Each init claims a new directory and atomically links the finished manifest into
+place. A duplicate init returns an error. After a lost connection, inspect
+`run.json` at the selected path. An interrupted init can leave a reserved
+directory. Choose a fresh path if the manifest is absent.
+
+### Hand off a checkpoint
+
+Keep the checkpoint you want to share at an epoch-specific path, such as
+`/experiments/baseline-01/checkpoint-420.npz`. Use a separate path for later
+checkpoints so readers following an earlier pointer get the same file.
+The sample trainer resumes from `checkpoint.npz`, so it can continue writing
+that working checkpoint while a reviewer inspects the saved version.
+
+Write a JSON draft that records the saved checkpoint's SFTP path, SHA-256
+digest, and epoch. Publish it using the current version of the shared pointer.
+Use `--expect 0` for the first publication and include the version when you hand
+it off to a reviewer. [Enable publishing for a project](https://github.com/MikeLuu99/swarm-fs/blob/main/docs/publish.md#enable-for-a-project)
+
+```sh
+swarm-fs fs write --profile writer.json --body-file ./checkpoint-420.json \
+  ml-project /experiments/baseline-01/checkpoint-420.json
+swarm-fs publish put --profile writer.json --expect 0 --request-id baseline-420 \
+  ml-project /experiments/baseline-01/checkpoint-420.json /experiments/best-checkpoint.json
+swarm-fs publish get --profile reviewer.json --version 1 \
+  ml-project /experiments/best-checkpoint.json
+```
+
+The reviewer can fetch the named checkpoint with ordinary file permissions
+and compare its digest. If publishing returns a conflict, inspect the current
+pointer before deciding whether to update it. Use the message board or your
+usual communication channel to share the pointer and its version.
+
 ## Validate locally or against the dev filesystem
 
 ```sh
@@ -141,10 +202,13 @@ make test-ml-cpu
 make test-ml-neon-r2 REMOTE_STORAGE_CONFIG=/absolute/path/storage.secret
 ```
 
-Each test builds the locked runtime, prepares a synthetic dataset, trains and
-resumes in fresh gVisor executions, checks trainer/reviewer permissions, and posts
-an authenticated board result. Networking and credential access are denied inside
-tasks. A third fresh container/mount checks persisted checkpoint/metrics hashes.
+Each test builds the locked runtime, prepares a synthetic dataset, and creates
+the run manifest. It cancels an attached gVisor execution after epoch 401,
+checks cgroup cleanup, and resumes from that checkpoint to epoch 420. The
+reviewer reads both published checkpoint versions and receives the version 2
+handoff on the board. Stale writer and read-only reviewer updates are rejected.
+A third fresh mount checks the manifest, metrics, and both published versions
+against their checkpoint digests.
 The remote run additionally verifies Neon/R2 configuration and cold R2 GET bytes.
 
 Local test volumes are disposable. Remote artifacts are retained under a unique

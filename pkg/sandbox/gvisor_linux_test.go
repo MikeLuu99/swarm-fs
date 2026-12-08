@@ -46,18 +46,6 @@ func TestGVisorFailsClosed(t *testing.T) {
 	if err := r.Run(ctx, s, &out, &out); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancellation: %v", err)
 	}
-	for _, name := range []string{".control", ".jfs.control"} {
-		t.Run(name, func(t *testing.T) {
-			file := filepath.Join(s.Mounts[0].Source, name)
-			if err := os.WriteFile(file, nil, 0600); err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = os.Remove(file) }()
-			if err := r.Run(context.Background(), s, &out, &out); err == nil || !strings.Contains(err.Error(), "--no-internal") {
-				t.Fatalf("exposed JuiceFS control accepted: %v", err)
-			}
-		})
-	}
 }
 
 func TestGVisorOCI(t *testing.T) {

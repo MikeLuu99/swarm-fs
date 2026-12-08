@@ -33,7 +33,7 @@ func mcpCommand(ctx context.Context, args []string) error {
 		_, err := fmt.Fprintln(os.Stderr, `Mount-free MCP server over stdin/stdout:
   swarm-fs mcp [--profile FILE] [--tools GROUPS] PROJECT
 
-Groups: files, board, exec, bash, view_media.
+Groups: files, board, exec, publish, bash, view_media.
 Defaults: --tools files, --timeout 30s, --exec-timeout 5m.
 Use --tools bash,view_media for a two-tool harness.
 One trusted profile and project are fixed at startup. Tool groups select what is
@@ -48,7 +48,7 @@ Standard output is reserved for MCP JSON-RPC. No local mount is required.`)
 	}
 	flags := flag.NewFlagSet("mcp", flag.ContinueOnError)
 	profileFile := flags.String("profile", profile, "existing pinned SSH profile")
-	tools := flags.String("tools", "files", "comma-separated groups: files,board,exec,bash,view_media")
+	tools := flags.String("tools", "files", "comma-separated groups: files,board,exec,publish,bash,view_media")
 	timeout := flags.Duration("timeout", 30*time.Second, "maximum file/board tool duration")
 	executionTimeout := flags.Duration("exec-timeout", 5*time.Minute, "maximum remote execution tool duration")
 	if err := flags.Parse(args); err != nil {

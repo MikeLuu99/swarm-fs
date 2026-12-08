@@ -55,6 +55,7 @@ func fixtureMCP(t *testing.T, remote *client.Client, groups mcpserver.Groups) *m
 	return session
 }
 
+// CONTRACT: mcp.CallToolParams.Arguments accepts tool-specific JSON values.
 func mcpCall[T any](t *testing.T, s *mcp.ClientSession, name string, args any) (mcpserver.Output[T], bool) {
 	t.Helper()
 	result, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})

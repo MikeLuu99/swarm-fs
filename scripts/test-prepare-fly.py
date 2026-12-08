@@ -38,10 +38,17 @@ class BundleTests(unittest.TestCase):
         self.assertEqual(gateway["Users"], self.cfg["Users"])
         self.assertEqual(gateway["Listen"], "0.0.0.0:2222")
         self.assertNotIn(b"UNRELATED_SECRET", bundle["storage.secret"])
+        for name in ("ACCESS_KEY", "SECRET_KEY", "JUICEFS_VOLUME"):
+            self.assertNotIn((name + "=").encode(), bundle["storage.secret"])
         # Shell quoting must preserve a password literally, without substitutions.
         result = subprocess.run(["bash", "-c", bundle["storage.secret"].decode() + '\nprintf %s "$META_PASSWORD"'],
                                 capture_output=True, check=True)
         self.assertEqual(result.stdout.decode(), self.env["META_PASSWORD"])
+
+    def test_mount_config_requires_no_format_credentials(self):
+        for name in ("ACCESS_KEY", "SECRET_KEY", "JUICEFS_VOLUME"):
+            del self.env[name]
+        self.assertIn(b"R2_BUCKET=example\n", prepare.make_bundle(self.env, self.cfg, b"key")["storage.secret"])
 
     def test_cache_budgets_are_forwarded(self):
         self.env.update(JUICEFS_CACHE_SIZE_MB="512", JUICEFS_BUFFER_SIZE_MB="32", JUICEFS_MAX_READAHEAD_MB="4")

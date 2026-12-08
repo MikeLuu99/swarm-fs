@@ -25,15 +25,16 @@ All configuration is administrator-owned. Tasks and clients cannot supply roles,
 | Field | Meaning |
 | --- | --- |
 | `Listen` | SSH listener address. The example binds only to localhost. |
-| `HostKeyFile` | Absolute path to the private gateway host key. |
+| `HostKeyFile` | Absolute path to the private gateway host key. Loaded at startup. |
 | `WorkerExecutable` | Executable **inside the sandbox runtime** that supplies the SFTP worker, normally `/usr/local/bin/anton-fs`. |
 | `MaxSessionSeconds` | Maximum connection lifetime, from 1 to 86400 seconds. |
-| `MaxConnections` | Maximum concurrent SSH connections, including handshakes. Must be bounded. |
+| `MaxConnections` | Maximum concurrent SSH connections, including handshakes. Applied at startup. |
 | `Runner` | Runner type, trusted executable, and delegated cgroup parent. |
 | `BoardEnabled` | Optional boolean. `false` disables board forwarding and skips the bundled service on the next worker start; history is retained. |
 | `BoardServiceSocket` | Optional private board endpoint, default `/run/anton-fs/board.sock`; excluded from filesystem authorization revisions. |
 | `Board` | Legacy bundled storage settings (`Directory`, `Namespace`), owned by the independent service. See [board deployment](/swarm-fs/agents/board/). |
-| `Execution` | Optional native execution: explicit `Projects`, `MaxSeconds` within the session lifetime, and `MaxConcurrent` within the connection limit. Requires gVisor; absent means disabled. See [remote execution](/swarm-fs/agents/client/). |
+| `Execution` | Optional native execution with explicit `Projects` and `MaxSeconds` and `MaxConcurrent` within gateway limits. `Roles` can restrict execution to selected roles per project. Requires gVisor. See [remote execution](/swarm-fs/agents/client/). |
+| `Publish` | Optional versioned artifacts with a private `Directory` and explicit `Projects`. |
 | `Users` | Approved public keys and project-to-role memberships. |
 | `Projects` | Worker paths, runtime, resource limits, and role grants for each project. |
 
@@ -63,6 +64,11 @@ All configuration is administrator-owned. Tasks and clients cannot supply roles,
 | `Writable` | When true, grant read/write access. Otherwise, grant read-only access. Omit for read-only. |
 
 The gateway rejects conflicting or overlapping grants. `/memory` and `/inputs` are always read-only. The controller creates `/work` and `/output` unique and writable for each run.
+
+Projects can share ordinary data directories and a trusted runtime. Give each
+project separate run and private state directories. A grant may not overlap any
+project's run, state, or runtime directory, even through a read-only grant.
+The gateway checks this layout on startup and after policy edits.
 
 ## Task policy (`policy.json`)
 
@@ -94,10 +100,10 @@ The helper reads the environment file only when you pass its absolute path. Keep
 | Variable | Value |
 | --- | --- |
 | `JUICEFS_BIN` | Absolute path to a compatible JuiceFS executable supporting `--no-internal`. |
-| `META_URL` | `postgres://USER@HOST:5432/DATABASE?sslmode=verify-full`. |
+| `META_URL` | `postgres://USER@HOST:5432/DATABASE?sslmode=verify-full`. The port is optional and must be 1–65535 when supplied. Put IPv6 hosts in brackets. |
 | `META_PASSWORD` | PostgreSQL role password, kept out of `META_URL` and command arguments. |
-| `R2_ENDPOINT` | Account S3 endpoint, without bucket name or trailing slash. |
-| `R2_BUCKET` | Bucket name. |
+| `R2_ENDPOINT` | Expected account S3 endpoint, without bucket name or trailing slash. |
+| `R2_BUCKET` | Expected bucket name. |
 | `ACCESS_KEY`, `SECRET_KEY` | R2 S3 credentials that the helper uses when it formats a new volume. |
 | `JUICEFS_VOLUME` | Name for a fresh JuiceFS volume. |
 | `JUICEFS_MOUNTPOINT` | Worker mountpoint, e.g. `/srv/juicefs`. |
@@ -108,6 +114,7 @@ The helper reads the environment file only when you pass its absolute path. Keep
 | `JUICEFS_MAX_READAHEAD_MB` | Maximum readahead per session in MiB; default `8`. |
 | `JUICEFS_PREFETCH` | Concurrent block prefetch, 0–64; default `1`. |
 
-Changing `.env` does not migrate an existing volume or replace the bucket configuration stored in its metadata. See the [storage guide](/swarm-fs/admin/storage/) for `check`, `format-new`, and `mount`.
+`META_URL` selects the existing volume. The worker verifies its bucket against
+`R2_ENDPOINT` and `R2_BUCKET` before serving. See the [storage guide](/swarm-fs/admin/storage/) for `check`, `format-new`, `mount`, and `verify-mount`.
 
 See [caching](/swarm-fs/reference/caching/) for persistence, validation, and resource limits.

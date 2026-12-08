@@ -39,7 +39,7 @@ import (
 
 type Service struct {
 	ConfigFile string
-	socket     atomic.Value
+	socket     atomic.Pointer[string]
 	mu         sync.Mutex
 	changed    chan struct{}
 	waits      chan struct{}
@@ -86,7 +86,7 @@ func (s *Service) authorize(principal boardrpc.Principal) (access, error) {
 	}
 	socket := cfg.BoardServiceSocket
 	if actual := s.socket.Load(); actual != nil {
-		socket = actual.(string)
+		socket = *actual
 	}
 	if socket == "" {
 		socket = boardrpc.DefaultSocket

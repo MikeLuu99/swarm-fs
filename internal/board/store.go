@@ -281,7 +281,10 @@ func (s *Store) channels(ctx context.Context, project string) ([]Channel, error)
 
 const messageColumns = "m.id,m.channel,coalesce(m.parent_id,0),m.author,m.author_kind,m.body,m.request_id,m.created_at,(SELECT count(*) FROM messages r WHERE r.namespace=m.namespace AND r.project=m.project AND r.parent_id=m.id)"
 
-func scanMessage(row interface{ Scan(...any) error }) (Message, error) {
+func scanMessage(row interface {
+	// CONTRACT: database/sql.Row.Scan and database/sql.Rows.Scan share this destination signature.
+	Scan(...any) error
+}) (Message, error) {
 	var m Message
 	err := row.Scan(&m.ID, &m.Channel, &m.ParentID, &m.Author, &m.AuthorKind, &m.Body, &m.RequestID, &m.CreatedAt, &m.Replies)
 	return m, err
@@ -375,6 +378,6 @@ SELECT ?,?,coalesce(max(id),0)+1,?,?,?,?,?,?,? FROM messages WHERE namespace=? A
 	return Response{Message: &m, NextCursor: m.ID}, nil
 }
 
-func Decode(reader io.Reader, value any) error {
+func Decode[T Request | AdminRequest](reader io.Reader, value *T) error {
 	return protocol.Decode(reader, value, MaxRequestBytes)
 }

@@ -24,10 +24,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func (r BubblewrapRunner) Run(ctx context.Context, s Spec, stdout, stderr io.Writer) (err error) {
@@ -36,21 +39,26 @@ func (r BubblewrapRunner) Run(ctx context.Context, s Spec, stdout, stderr io.Wri
 
 // RunWithInput connects an explicit protocol stream to task stdin. It does not
 // inherit the controller's stdin, terminal, environment, or extra descriptors.
-func (r BubblewrapRunner) RunWithInput(ctx context.Context, s Spec, stdin io.Reader, stdout, stderr io.Writer) (err error) {
+func (r BubblewrapRunner) RunWithInput(ctx context.Context, s Spec, stdin io.Reader, stdout, stderr io.Writer) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err := s.validate(true); err != nil {
 		return err
 	}
-	for _, mount := range s.Mounts {
-		if err := checkJuiceFSControls(mount.Source); err != nil {
-			return err
-		}
-	}
 	if !filepath.IsAbs(r.Executable) {
 		return fmt.Errorf("bubblewrap executable must be an absolute trusted path")
 	}
+	return inMountNamespace(s, r.Executable, r.CgroupParent, func() error { return r.run(ctx, s, stdin, stdout, stderr) })
+}
+
+func (r BubblewrapRunner) run(ctx context.Context, s Spec, stdin io.Reader, stdout, stderr io.Writer) (err error) {
+	mounts, unstage, err := stageMounts(s.Mounts)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, unstage()) }()
+	s.Mounts = mounts
 	cg, err := newCgroup(r.CgroupParent, s.Limits)
 	if err != nil {
 		return err
@@ -76,28 +84,6 @@ func (r BubblewrapRunner) RunWithInput(ctx context.Context, s Spec, stdin io.Rea
 		return errors.Join(err, ctx.Err())
 	}
 	return ctx.Err()
-}
-
-// JuiceFS exposes .control in every directory. Its inode-based requests bypass
-// the sandbox's path view, so worker mounts must use --no-internal. .config is
-// still exposed at a JuiceFS mount root with that flag; never grant that root.
-func checkJuiceFSControls(source string) error {
-	for _, name := range []string{".control", ".jfs.control", ".config", ".jfs.config"} {
-		info, err := os.Lstat(filepath.Join(source, name))
-		if os.IsNotExist(err) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		// JuiceFS ConfigInode (upstream pkg/vfs/internal.go). Keep the
-		// controller independent of the JuiceFS Go module.
-		const configInode = 0x7FFFFFFF00000000 + 4
-		if strings.HasSuffix(name, "control") || info.Sys().(*syscall.Stat_t).Ino == configInode {
-			return fmt.Errorf("unsafe JuiceFS source %s: %s is exposed; mount with --no-internal and grant only subdirectories", source, name)
-		}
-	}
-	return nil
 }
 
 func bubblewrapArgs(s Spec) []string {
@@ -182,7 +168,63 @@ func newCgroup(parent string, limits Limits) (_ *cgroup, err error) {
 }
 
 func (c *cgroup) kill() error {
-	_, err := c.stop.WriteAt([]byte("1"), 0)
+	_, killErr := c.stop.WriteAt([]byte("1"), 0)
+	if killErr == nil {
+		return nil
+	}
+	if err := c.killFrozenProcesses(); err != nil {
+		return errors.Join(fmt.Errorf("write cgroup.kill: %w", killErr), err)
+	}
+	return nil
+}
+
+// Tasks cannot delegate or migrate processes out of this leaf. Freeze it
+// before enumerating so descendants cannot fork during fallback cleanup.
+func (c *cgroup) killFrozenProcesses() error {
+	if err := writeControl(filepath.Join(c.path, "cgroup.freeze"), "1"); err != nil {
+		return fmt.Errorf("freeze task cgroup: %w", err)
+	}
+	if err := c.waitForEvent("frozen 1", time.Second); err != nil {
+		return err
+	}
+	procs := filepath.Join(c.path, "cgroup.procs")
+	data, err := os.ReadFile(procs)
+	if err != nil {
+		return err
+	}
+	var signalErr error
+	for _, name := range strings.Fields(string(data)) {
+		pid, err := strconv.Atoi(name)
+		if err != nil || pid <= 0 {
+			return fmt.Errorf("invalid PID in %s: %q", procs, name)
+		}
+		signalErr = errors.Join(signalErr, killCgroupProcess(procs, name, pid))
+	}
+	return signalErr
+}
+
+func killCgroupProcess(procs, name string, pid int) error {
+	fd, err := unix.PidfdOpen(pid, 0)
+	if errors.Is(err, unix.ESRCH) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unix.Close(fd) }()
+	// Check membership after pinning the PID. A PID recycled since the
+	// first enumeration must never result in signaling an unrelated task.
+	data, err := os.ReadFile(procs)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(strings.Fields(string(data)), name) {
+		return nil
+	}
+	err = unix.PidfdSendSignal(fd, unix.SIGKILL, nil, 0)
+	if errors.Is(err, unix.ESRCH) {
+		return nil
+	}
 	return err
 }
 
@@ -197,17 +239,24 @@ func (c *cgroup) close() error {
 	}
 	// cgroup.kill is asynchronous. Wait for descendants to exit before rmdir;
 	// never recursively delete or migrate surviving processes to the parent.
-	deadline := time.Now().Add(5 * time.Second)
+	if waitErr := c.waitForEvent("populated 0", 5*time.Second); waitErr != nil {
+		return errors.Join(err, waitErr)
+	}
+	return errors.Join(err, os.Remove(c.path))
+}
+
+func (c *cgroup) waitForEvent(want string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
 	for {
-		events, readErr := os.ReadFile(filepath.Join(c.path, "cgroup.events"))
-		if readErr != nil {
-			return errors.Join(err, readErr)
+		events, err := os.ReadFile(filepath.Join(c.path, "cgroup.events"))
+		if err != nil {
+			return err
 		}
-		if strings.Contains(string(events), "populated 0\n") {
-			return errors.Join(err, os.Remove(c.path))
+		if slices.Contains(strings.Split(string(events), "\n"), want) {
+			return nil
 		}
 		if time.Now().After(deadline) {
-			return errors.Join(err, fmt.Errorf("cgroup remains populated: %s", c.path))
+			return fmt.Errorf("cgroup %s did not reach %q: %s", c.path, want, strings.TrimSpace(string(events)))
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

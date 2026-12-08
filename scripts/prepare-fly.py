@@ -9,38 +9,22 @@ import os
 from pathlib import Path, PurePosixPath
 import shlex
 import subprocess
-from urllib.parse import parse_qsl, urlsplit
 
 
-STORAGE_KEYS = (
-    "META_URL", "META_PASSWORD", "R2_ENDPOINT", "R2_BUCKET",
-    "ACCESS_KEY", "SECRET_KEY", "JUICEFS_VOLUME",
-)
+STORAGE_KEYS = ("META_URL", "META_PASSWORD", "R2_ENDPOINT", "R2_BUCKET")
 
 
 def make_bundle(env, gateway, host_key):
     for name in (*STORAGE_KEYS, "JUICEFS_MOUNTPOINT"):
         if not env.get(name):
             raise ValueError(f"Missing storage setting: {name}")
-    # Reuse the already configured volume. Keep passwords out of process args.
-    try:
-        url = urlsplit(env["META_URL"])
-        valid_meta = (url.scheme == "postgres" and url.hostname and url.username
-                      and url.password is None and not url.fragment and ";" not in url.query)
-        allowed = {"sslmode", "sslrootcert", "sslcert", "sslkey", "connect_timeout",
-                   "channel_binding", "application_name", "search_path"}
-        valid_meta = valid_meta and all(key in allowed for key, _ in parse_qsl(url.query, keep_blank_values=True))
-        endpoint = urlsplit(env["R2_ENDPOINT"])
-        valid_r2 = (endpoint.scheme == "https" and endpoint.hostname
-                    and endpoint.hostname.endswith(".r2.cloudflarestorage.com")
-                    and endpoint.username is None and endpoint.port is None
-                    and not endpoint.path and not endpoint.query and not endpoint.fragment)
-    except ValueError:
-        valid_meta = valid_r2 = False
-    if not valid_meta:
-        raise ValueError("Use a password-free postgres:// URL and META_PASSWORD")
-    if not valid_r2:
-        raise ValueError("Use an HTTPS R2 account endpoint without credentials, port, path, query or fragment")
+    validator = Path(__file__).with_name("storage-urls.sh").resolve()
+    check = subprocess.run(["bash", "-c", 'source "$1"; validate_storage_urls',
+                            "prepare-fly", str(validator)],
+                           env={name: env[name] for name in ("META_URL", "R2_ENDPOINT")},
+                           text=True, capture_output=True)
+    if check.returncode:
+        raise ValueError(check.stderr.strip() or "Could not validate storage URLs")
     source_mount = PurePosixPath(env["JUICEFS_MOUNTPOINT"])
     if not source_mount.is_absolute() or ".." in source_mount.parts or str(source_mount) == "/":
         raise ValueError("JUICEFS_MOUNTPOINT must be an absolute non-root path")
@@ -97,7 +81,9 @@ def main():
     args = parser.parse_args()
     try:
         # Capture everything; never echo source-file output or credentials.
-        loaded = subprocess.run(["bash", "-c", 'set -ae; source "$1" >/dev/null; env -0',
+        loaded = subprocess.run(["bash", "-c",
+                                 'set -ae; unset ACCESS_KEY SECRET_KEY JUICEFS_VOLUME; '
+                                 'source "$1" >/dev/null; unset ACCESS_KEY SECRET_KEY JUICEFS_VOLUME; env -0',
                                  "prepare-fly", str(args.env.resolve())],
                                 capture_output=True, check=True)
         env = dict(item.split("=", 1) for item in loaded.stdout.decode().split("\0") if "=" in item)

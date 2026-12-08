@@ -17,13 +17,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -31,10 +31,109 @@ import (
 	"github.com/MikeLuu99/swarm-fs/internal/gateway"
 	"github.com/MikeLuu99/swarm-fs/internal/mcpserver"
 	"github.com/MikeLuu99/swarm-fs/pkg/client"
+	"github.com/MikeLuu99/swarm-fs/pkg/protocol"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 )
+
+func testMountFreeBatchReads(t *testing.T, f *gatewayFixture, backend string) {
+	t.Helper()
+	paths := []string{"/frontend/batch-a", "/frontend/batch-b", "/frontend/batch-c"}
+	payloads := [][]byte{bytes.Repeat([]byte("a"), 4096), bytes.Repeat([]byte{0xff}, 4096), bytes.Repeat([]byte("c"), 4096)}
+	root := f.config.Projects["acme"].Root
+	for i, name := range paths {
+		if err := os.WriteFile(filepath.Join(root, name), payloads[i], 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "backend", "batch-private"), []byte("denied"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	profile := filepath.Join(f.dir, "batch-profile.json")
+	data, err := json.Marshal(map[string]string{"Server": f.address, "User": "alice", "HostKey": string(ssh.MarshalAuthorizedKey(f.host.PublicKey())), "IdentityFile": f.aliceKeyFile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(profile, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout bytes.Buffer
+	args := []string{"fs", "read-many", "--profile", profile, "acme"}
+	if err := clientCommand(t.Context(), append(args, paths...), &stdout); err != nil {
+		t.Fatal(err)
+	}
+	var result []protocol.FileContent
+	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil || len(result) != len(paths) {
+		t.Fatalf("batch JSON result length=%d error=%v", len(result), err)
+	}
+	for i, name := range paths {
+		if result[i] != protocol.EncodeFile(name, payloads[i]) {
+			t.Fatalf("batch file %d did not match its requested bytes and order", i)
+		}
+	}
+	stdout.Reset()
+	if err := clientCommand(t.Context(), append(args, paths[0], "/backend/batch-private"), &stdout); err == nil || stdout.Len() != 0 {
+		t.Fatalf("denied batch returned output or succeeded: bytes=%d error=%v", stdout.Len(), err)
+	}
+	remote := fixtureClient(t, f, "alice", f.alice)
+	if got, err := remote.ReadFiles(t.Context(), paths, 4096); err == nil || got != nil {
+		t.Fatalf("over-budget batch returned output or succeeded: files=%d error=%v", len(got), err)
+	}
+	if os.Getenv("SWARM_REMOTE_SUITE") != "batch" || backend != "gvisor" {
+		return
+	}
+	metrics := struct {
+		Files           int       `json:"file_count"`
+		BytesPerFile    int       `json:"bytes_per_file"`
+		SeparateReadsMS []float64 `json:"separate_reads_ms"`
+		SharedSessionMS []float64 `json:"shared_session_ms"`
+	}{Files: len(paths), BytesPerFile: len(payloads[0])}
+	separateReads := func() float64 {
+		t.Helper()
+		start := time.Now()
+		for i, name := range paths {
+			got, err := remote.ReadFile(t.Context(), name, 4096)
+			if err != nil || !bytes.Equal(got, payloads[i]) {
+				t.Fatalf("separate read %d: %v", i, err)
+			}
+		}
+		return float64(time.Since(start)) / float64(time.Millisecond)
+	}
+	sharedSession := func() float64 {
+		t.Helper()
+		start := time.Now()
+		got, err := remote.ReadFiles(t.Context(), paths, 3*4096)
+		if err != nil || len(got) != len(paths) {
+			t.Fatalf("shared session: %v", err)
+		}
+		for i := range got {
+			if !bytes.Equal(got[i], payloads[i]) {
+				t.Fatalf("shared session read %d returned unexpected data", i)
+			}
+		}
+		return float64(time.Since(start)) / float64(time.Millisecond)
+	}
+	_ = separateReads()
+	_ = sharedSession()
+	for i := range 5 {
+		var separate, shared float64
+		if i%2 == 0 {
+			separate, shared = separateReads(), sharedSession()
+		} else {
+			shared, separate = sharedSession(), separateReads()
+		}
+		metrics.SeparateReadsMS = append(metrics.SeparateReadsMS, separate)
+		metrics.SharedSessionMS = append(metrics.SharedSessionMS, shared)
+	}
+	data, err = json.MarshalIndent(metrics, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(os.Getenv("SWARM_BENCHMARK_DIR"), "batch-reads.json"), append(data, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func testMountFreeExecution(t *testing.T, f *gatewayFixture) {
 	p := f.config.Projects["acme"]
@@ -117,6 +216,12 @@ func testMountFreeExecution(t *testing.T, f *gatewayFixture) {
 	if err != nil || string(output) != "literal $HOME; text" {
 		t.Fatalf("CLI exec: %q %v", output, err)
 	}
+	command = exec.CommandContext(t.Context(), os.Getenv("ANTONFS_TEST_BINARY"), "exec", "--json", "--profile", profile, "acme", "--", "/bin/busybox", "echo", "structured")
+	output, err = command.Output()
+	var result client.RunResult
+	if err != nil || json.Unmarshal(output, &result) != nil || result.Outcome != "finished" || result.Stdout != "structured\n" || result.ExitCode != 0 {
+		t.Fatalf("CLI exec JSON: %q %v", output, err)
+	}
 	fileCommand := exec.CommandContext(t.Context(), os.Getenv("ANTONFS_TEST_BINARY"), "fs", "--help")
 	if _, err := fileCommand.Output(); err != nil {
 		t.Fatal(err)
@@ -128,7 +233,7 @@ func testMountFreeExecution(t *testing.T, f *gatewayFixture) {
 	}
 	t.Run("mcp-files-and-execution", func(t *testing.T) { testMCPFilesAndExecution(t, f) })
 	mcpSession := fixtureMCP(t, alice, mcpserver.Groups{Exec: true})
-	for _, mode := range []string{"cancel", "mcp-cancel", "policy", "timeout"} {
+	for _, mode := range []string{"cancel", "mcp-cancel", "policy", "execution-policy", "timeout"} {
 		t.Run(mode, func(t *testing.T) {
 			marker := filepath.Join(p.Root, "frontend", "running-"+mode)
 			ctx, cancel := context.WithCancel(t.Context())
@@ -165,7 +270,7 @@ func testMountFreeExecution(t *testing.T, f *gatewayFixture) {
 				}
 				time.Sleep(10 * time.Millisecond)
 			}
-			if _, err := run(alice, `printf unexpected`); err == nil || !strings.Contains(err.Error(), "busy") {
+			if result, err := run(alice, `printf unexpected`); err == nil || result.Code != "busy" || result.Outcome != "not_started" {
 				t.Fatalf("concurrency: %v", err)
 			}
 			switch mode {
@@ -173,6 +278,9 @@ func testMountFreeExecution(t *testing.T, f *gatewayFixture) {
 				cancel()
 			case "policy":
 				f.config.Projects["acme"].Roles["frontend"][0].Writable = false
+				f.save(t)
+			case "execution-policy":
+				f.config.Execution.MaxSeconds = 4
 				f.save(t)
 			}
 			select {
@@ -207,6 +315,10 @@ func testMountFreeExecution(t *testing.T, f *gatewayFixture) {
 			}
 			if mode == "policy" {
 				f.config.Projects["acme"].Roles["frontend"][0].Writable = true
+				f.save(t)
+			}
+			if mode == "execution-policy" {
+				f.config.Execution.MaxSeconds = 5
 				f.save(t)
 			}
 		})

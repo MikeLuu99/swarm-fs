@@ -164,7 +164,6 @@ func (p Policy) ResolveProjectFile(agent, target string, write bool) (string, bo
 }
 
 func (p Policy) resolveGrants(agent string) ([]Mount, error) {
-	var mounts []Mount
 	roles, ok := p.Agents[agent]
 	if !ok || len(roles) == 0 {
 		return nil, fmt.Errorf("agent %q has no assigned roles", agent)
@@ -174,8 +173,8 @@ func (p Policy) resolveGrants(agent string) ([]Mount, error) {
 			return nil, err
 		}
 	}
-	if overlaps(p.Root, p.RuntimeRoot) || overlaps(p.RunsRoot, p.RuntimeRoot) {
-		return nil, fmt.Errorf("runtime must be separate from data and run directories")
+	if err := p.validateRootLayout(); err != nil {
+		return nil, err
 	}
 	if p.StateRoot != "" {
 		if !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`).MatchString(agent) {
@@ -184,22 +183,75 @@ func (p Policy) resolveGrants(agent string) ([]Mount, error) {
 		if err := realDirectory(p.StateRoot); err != nil {
 			return nil, err
 		}
-		for _, root := range []string{p.Root, p.RunsRoot, p.RuntimeRoot} {
-			if overlaps(root, p.StateRoot) {
-				return nil, fmt.Errorf("private agent state must be separate from data, runs and runtime")
-			}
-		}
 		if err := realDirectory(filepath.Join(p.RuntimeRoot, "project/state")); err != nil {
 			return nil, err
 		}
 	}
+	return p.grantMounts(roles)
+}
+
+// ValidateLayout checks roots, resource limits, and role combinations without
+// accessing worker directories. Prepare and the runner check them on disk.
+func (p Policy) ValidateLayout() error {
+	for _, dir := range []string{p.Root, p.RunsRoot, p.RuntimeRoot} {
+		if err := validateDirectoryPath(dir); err != nil {
+			return err
+		}
+	}
+	if p.StateRoot != "" {
+		if err := validateDirectoryPath(p.StateRoot); err != nil {
+			return err
+		}
+	}
+	if err := p.validateRootLayout(); err != nil {
+		return err
+	}
+	if err := p.Limits.validate(); err != nil {
+		return err
+	}
+	validateRoles := func(roles []string) error {
+		mounts, err := p.grantMounts(roles)
+		if err != nil {
+			return err
+		}
+		return (Spec{RuntimeRoot: p.RuntimeRoot, Mounts: mounts}).validateMountLayout(false)
+	}
+	for role := range p.Roles {
+		if err := validateRoles([]string{role}); err != nil {
+			return fmt.Errorf("role %q: %w", role, err)
+		}
+	}
+	for agent, roles := range p.Agents {
+		if err := validateRoles(roles); err != nil {
+			return fmt.Errorf("identity %q: %w", agent, err)
+		}
+	}
+	return nil
+}
+
+func (p Policy) validateRootLayout() error {
+	if overlaps(p.Root, p.RuntimeRoot) || overlaps(p.RunsRoot, p.RuntimeRoot) {
+		return fmt.Errorf("runtime must be separate from data and run directories")
+	}
+	if p.StateRoot != "" {
+		for _, root := range []string{p.Root, p.RunsRoot, p.RuntimeRoot} {
+			if overlaps(root, p.StateRoot) {
+				return fmt.Errorf("private agent state must be separate from data, runs and runtime")
+			}
+		}
+	}
+	return nil
+}
+
+func (p Policy) grantMounts(roles []string) ([]Mount, error) {
+	var mounts []Mount
 	for _, role := range roles {
 		grants, exists := p.Roles[role]
 		if !exists {
 			return nil, fmt.Errorf("unknown role %q", role)
 		}
 		for _, g := range grants {
-			if g.Path == "." || filepath.IsAbs(g.Path) || filepath.Clean(g.Path) != g.Path || g.Path == ".." || strings.HasPrefix(g.Path, ".."+string(filepath.Separator)) {
+			if g.Path == "." || filepath.IsAbs(g.Path) || filepath.Clean(g.Path) != g.Path || g.Path == ".." || strings.HasPrefix(g.Path, ".."+string(filepath.Separator)) || strings.ContainsRune(g.Path, 0) {
 				return nil, fmt.Errorf("invalid grant path %q", g.Path)
 			}
 			source := filepath.Join(p.Root, g.Path)
@@ -237,8 +289,8 @@ func (s Spec) validate(requireRun bool) error {
 	if s.Network != NetworkDisabled {
 		return fmt.Errorf("unsupported network policy %q", s.Network)
 	}
-	if s.Limits.MemoryBytes <= 0 || s.Limits.PIDs <= 0 || s.Limits.CPUQuota < 1000 {
-		return fmt.Errorf("positive memory, PID and CPU limits (quota >= 1000) are required")
+	if err := s.Limits.validate(); err != nil {
+		return err
 	}
 	if len(s.Command) == 0 || !path.IsAbs(s.Command[0]) {
 		return fmt.Errorf("command must have an absolute executable path inside the sandbox")
@@ -251,7 +303,35 @@ func (s Spec) validate(requireRun bool) error {
 	return s.validateMounts(requireRun)
 }
 
+func (limits Limits) validate() error {
+	if limits.MemoryBytes <= 0 || limits.PIDs <= 0 || limits.CPUQuota < 1000 {
+		return fmt.Errorf("positive memory, PID and CPU limits (quota >= 1000) are required")
+	}
+	return nil
+}
+
 func (s Spec) validateMounts(requireRun bool) error {
+	if err := s.validateMountLayout(requireRun); err != nil {
+		return err
+	}
+	for _, m := range s.Mounts {
+		if err := realDirectory(m.Source); err != nil {
+			return err
+		}
+		if err := realDirectory(filepath.Join(s.RuntimeRoot, m.Target)); err != nil {
+			return fmt.Errorf("runtime must contain real mount targets: %w", err)
+		}
+	}
+	// These are replaced by private filesystems; runtime symlinks are forbidden.
+	for _, target := range []string{"/proc", "/dev", "/tmp", "/work", "/output"} {
+		if err := realDirectory(filepath.Join(s.RuntimeRoot, target)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s Spec) validateMountLayout(requireRun bool) error {
 	work, output := false, false
 	for i, m := range s.Mounts {
 		if path.Clean(m.Target) != m.Target || (!grantTarget(m.Target) && m.Target != "/work" && m.Target != "/output") {
@@ -260,14 +340,8 @@ func (s Spec) validateMounts(requireRun bool) error {
 		if m.Writable && (within("/memory", m.Target) || within("/inputs", m.Target)) {
 			return fmt.Errorf("%s must be read-only", m.Target)
 		}
-		if err := realDirectory(m.Source); err != nil {
-			return err
-		}
 		if overlaps(s.RuntimeRoot, m.Source) {
 			return fmt.Errorf("mount source overlaps runtime: %s", m.Source)
-		}
-		if err := realDirectory(filepath.Join(s.RuntimeRoot, m.Target)); err != nil {
-			return fmt.Errorf("runtime must contain real mount targets: %w", err)
 		}
 		for _, prior := range s.Mounts[:i] {
 			if overlaps(prior.Target, m.Target) || overlaps(prior.Source, m.Source) {
@@ -277,12 +351,6 @@ func (s Spec) validateMounts(requireRun bool) error {
 		work = work || (m.Target == "/work" && m.Writable)
 		output = output || (m.Target == "/output" && m.Writable)
 	}
-	// These are replaced by private filesystems; runtime symlinks are forbidden.
-	for _, target := range []string{"/proc", "/dev", "/tmp", "/work", "/output"} {
-		if err := realDirectory(filepath.Join(s.RuntimeRoot, target)); err != nil {
-			return err
-		}
-	}
 	if requireRun && (!work || !output) {
 		return fmt.Errorf("private writable /work and /output mounts are required")
 	}
@@ -290,7 +358,7 @@ func (s Spec) validateMounts(requireRun bool) error {
 }
 
 func grantTarget(target string) bool {
-	return path.Clean(target) == target && (within("/memory", target) || within("/inputs", target) || within("/project", target))
+	return !strings.ContainsAny(target, "\x00\n") && path.Clean(target) == target && (within("/memory", target) || within("/inputs", target) || within("/project", target))
 }
 
 func within(parent, child string) bool {
@@ -302,9 +370,16 @@ func within(parent, child string) bool {
 
 func overlaps(a, b string) bool { return within(a, b) || within(b, a) }
 
-func realDirectory(dir string) error {
-	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+func validateDirectoryPath(dir string) error {
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || strings.ContainsRune(dir, 0) {
 		return fmt.Errorf("directory must be absolute and clean: %q", dir)
+	}
+	return nil
+}
+
+func realDirectory(dir string) error {
+	if err := validateDirectoryPath(dir); err != nil {
+		return err
 	}
 	real, err := filepath.EvalSymlinks(dir)
 	if err != nil {

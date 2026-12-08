@@ -28,15 +28,22 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MikeLuu99/swarm-fs/internal/boardconfig"
 	"github.com/MikeLuu99/swarm-fs/internal/boardrpc"
+	"github.com/MikeLuu99/swarm-fs/internal/identity"
 	"github.com/MikeLuu99/swarm-fs/pkg/protocol"
 	"golang.org/x/crypto/ssh"
 )
 
 type fixture struct {
-	service      *Service
-	principal    boardrpc.Principal
-	config       map[string]any
+	service   *Service
+	principal boardrpc.Principal
+	config    struct {
+		Board              boardconfig.Config
+		BoardServiceSocket string
+		Projects           map[string]struct{}
+		Users              map[string]*identity.User
+	}
 	file, socket string
 }
 
@@ -66,8 +73,10 @@ func newFixture(t *testing.T) *fixture {
 	text := string(ssh.MarshalAuthorizedKey(key))
 	f := &fixture{file: filepath.Join(root, "board.json"), socket: filepath.Join(socketDir, "board.sock"), principal: boardrpc.Principal{User: "alice", Project: "demo", PublicKey: text}}
 	// This service needs no filesystem roles, paths, runner, FUSE, or Linux.
-	f.config = map[string]any{"Board": map[string]string{"Directory": filepath.Join(root, "db"), "Namespace": "independent"}, "BoardServiceSocket": f.socket,
-		"Projects": map[string]any{"demo": map[string]any{}}, "Users": map[string]any{"alice": map[string]any{"PublicKeys": []string{text}, "Projects": map[string][]string{"demo": {"member"}}}}}
+	f.config.Board = boardconfig.Config{Directory: filepath.Join(root, "db"), Namespace: "independent"}
+	f.config.BoardServiceSocket = f.socket
+	f.config.Projects = map[string]struct{}{"demo": {}}
+	f.config.Users = map[string]*identity.User{"alice": {PublicKeys: []string{text}, Projects: map[string][]string{"demo": {"member"}}}}
 	f.save(t)
 	f.service = New(f.file)
 	return f
@@ -169,14 +178,14 @@ func TestWaitRechecksAuthorityAndCancellation(t *testing.T) {
 				done <- err
 			}()
 			waitForWaiter(t, f.service)
-			user := f.config["Users"].(map[string]any)["alice"].(map[string]any)
+			user := f.config.Users["alice"]
 			switch change {
 			case "key":
-				user["PublicKeys"] = []string{}
+				user.PublicKeys = []string{}
 			case "membership":
-				user["Projects"] = map[string][]string{}
+				user.Projects = map[string][]string{}
 			case "storage":
-				f.config["Board"].(map[string]string)["Namespace"] = "changed"
+				f.config.Board.Namespace = "changed"
 			case "cancel":
 				cancel()
 			}

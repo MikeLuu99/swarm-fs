@@ -29,13 +29,13 @@ import (
 	"github.com/MikeLuu99/swarm-fs/pkg/client"
 )
 
-func replaceBoardConfig(t *testing.T, f *gatewayFixture, boardValue, socket any) {
+func replaceBoardConfig(t *testing.T, f *gatewayFixture, boardValue, socket json.RawMessage) {
 	t.Helper()
 	raw, err := json.Marshal(f.config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var fields map[string]any
+	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		t.Fatal(err)
 	}
@@ -115,17 +115,18 @@ func TestBoardFailuresDoNotRevokeFilesystem(t *testing.T) {
 	if err := os.WriteFile(badStorage, []byte("preserve me"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	socket := fixtureJSON(t, f.config.BoardServiceSocket)
 	variants := []struct {
 		name          string
-		board, socket any
+		board, socket json.RawMessage
 	}{
-		{"disabled", nil, f.config.BoardServiceSocket},
-		{"invalid directory", map[string]any{"Directory": "relative", "Namespace": "decoupled"}, f.config.BoardServiceSocket},
-		{"invalid namespace", map[string]any{"Directory": filepath.Join(f.dir, "boards"), "Namespace": "bad/name"}, f.config.BoardServiceSocket},
-		{"malformed board section", "wrong type", f.config.BoardServiceSocket},
-		{"invalid socket type", f.config.Board, 42},
-		{"unsafe storage", map[string]any{"Directory": f.config.Projects["acme"].Root, "Namespace": "decoupled"}, f.config.BoardServiceSocket},
-		{"unavailable storage", map[string]any{"Directory": badStorage, "Namespace": "decoupled"}, f.config.BoardServiceSocket},
+		{"disabled", nil, socket},
+		{"invalid directory", fixtureJSON(t, board.Config{Directory: "relative", Namespace: "decoupled"}), socket},
+		{"invalid namespace", fixtureJSON(t, board.Config{Directory: filepath.Join(f.dir, "boards"), Namespace: "bad/name"}), socket},
+		{"malformed board section", json.RawMessage(`"wrong type"`), socket},
+		{"invalid socket type", fixtureJSON(t, f.config.Board), json.RawMessage("42")},
+		{"unsafe storage", fixtureJSON(t, board.Config{Directory: f.config.Projects["acme"].Root, Namespace: "decoupled"}), socket},
+		{"unavailable storage", fixtureJSON(t, board.Config{Directory: badStorage, Namespace: "decoupled"}), socket},
 	}
 	for _, variant := range variants {
 		t.Run(variant.name, func(t *testing.T) {

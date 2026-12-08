@@ -59,9 +59,17 @@ The worker image also contains the gateway binary. Before you use the image as a
 
 ## Configuration lifecycle
 
-The gateway re-reads the configuration when it authenticates a user. It re-reads the configuration every two seconds for active connections. Removing a key or project membership disconnects affected sessions and cancels their sandbox workers. Changing a user's membership or selected project policy has the same effect. An unreadable or invalid configuration disconnects active clients and rejects new authentication. After you edit a separate copy, replace the configuration file atomically.
+The gateway re-reads the configuration when it authenticates a user and every
+two seconds for active connections. It also checks key and membership before
+accepting a new SSH session channel and rechecks grants before starting a file
+worker. Removing the active key or changing grants
+for the selected project disconnects affected file sessions. Membership changes
+in a different project and execution settings leave valid file sessions active.
+Changes to execution permission or limits also cancel affected native runs.
+An unreadable or invalid configuration disconnects active clients and rejects
+new authentication. After editing a separate copy, replace the file atomically.
 
-Every connection expires after `MaxSessionSeconds`. This bounds each connection, not the lifetime of an approved SSH key. Changes to the listener, host key, connection cap, or runner provisioning require a gateway restart.
+Every connection expires after `MaxSessionSeconds`. Changes to the listener, host key, connection cap, or runner provisioning require a gateway restart. For host key rotation, distribute the new public pin over a trusted channel before restarting. Users then sign in with the new pin and recreate any existing mounts.
 
 The CLI reconnects automatically on the same local mount after a policy change
 or session expiry. Every reconnect reauthenticates the same SSH identity against
@@ -70,6 +78,11 @@ removed directories, and read-only changes without a manual remount. FSKit uses
 the managed-view handoff below. Revoked keys, revoked project membership, and invalid
 policy reject reconnects; the server denies remote operations. If the same access is restored,
 later operations can reconnect.
+
+The gateway checks the current policy before forwarding each complete SFTP
+request. An obsolete worker connection closes without receiving the new request.
+The policy watcher also closes idle connections. Operations admitted before
+the change can still be in flight during cancellation.
 
 Close and reopen file and directory handles from the old connection. Interrupted
 reads or writes can fail and are not replayed; applications must check write and

@@ -1,0 +1,9 @@
+{
+  "bytes": 8388608,
+  "sha256": "6ec0fb069748737a6bb5bd5ef1d6bcae8d7af073622e1fdb308ed88c51370606",
+  "write_sync_close_ms": 4551.480128,
+  "fresh_mount_read_ms": 1266.097328,
+  "r2_get_bytes": 8388608,
+  "warm_read_ms": 154.724798,
+  "warm_r2_get_bytes": 0
+}

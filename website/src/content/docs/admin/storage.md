@@ -29,8 +29,8 @@ chmod 600 .env
 | `JUICEFS_BIN` | Absolute path to the worker's compatible JuiceFS executable |
 | `META_URL` | `postgres://USER@HOST:5432/DATABASE?sslmode=verify-full` |
 | `META_PASSWORD` | PostgreSQL role password, kept out of the URL |
-| `R2_ENDPOINT` | Account S3 endpoint, without the bucket name or trailing slash |
-| `R2_BUCKET` | Bucket name |
+| `R2_ENDPOINT` | Expected account S3 endpoint, without the bucket name or trailing slash |
+| `R2_BUCKET` | Expected bucket name |
 | `ACCESS_KEY`, `SECRET_KEY` | R2 S3 credentials used when initializing the volume |
 | `JUICEFS_VOLUME` | Name for a fresh JuiceFS volume |
 | `JUICEFS_MOUNTPOINT` | Worker mountpoint, for example `/srv/juicefs` |
@@ -38,7 +38,9 @@ chmod 600 .env
 
 Keep the file private with `chmod 600`. Leave the password out of `META_URL`. The helper sources the environment file as trusted shell code. Tasks must not be able to modify it. JuiceFS reads the password from the environment. This keeps the password out of command arguments.
 
-No separate password file is required. When you format a new volume, supply the R2 access keys through the environment.
+`ACCESS_KEY`, `SECRET_KEY`, and `JUICEFS_VOLUME` are only used for `format-new`.
+The worker bundle uses `META_URL` to select the existing volume and reads its
+R2 credentials from the JuiceFS metadata.
 
 The helper does not load `.env` automatically. Pass its absolute path explicitly:
 
@@ -100,6 +102,10 @@ bash scripts/storage.sh mount /etc/juicefs-agent/storage.env
 
 The mount always includes `--no-internal --backup-meta 0` and an external cache directory. It reads bucket settings and R2 credentials from the existing volume metadata. It does not override an existing volume's storage configuration. It never formats automatically.
 
+Hosted startup verifies the actual bucket and internal-control policy before
+launching the gateway. For a manually supervised R2 mount, run the same check
+with `bash scripts/storage.sh verify-mount /etc/juicefs-agent/storage.env`.
+
 [Upstream R2 guidance](https://juicefs.com/docs/community/how_to_setup_object_storage/#r2) warns about listing-order compatibility for maintenance operations. It requires disabling automatic metadata backups. Arrange PostgreSQL backups and explicit metadata exports separately. Before you rely on maintenance tools, validate them against the chosen client and R2.
 
 ## Prepare the sandbox and gateway
@@ -117,6 +123,45 @@ The mount always includes `--no-internal --backup-meta 0` and an external cache 
    | Developer view mounted at `~/acme` | `~/acme/frontend` |
 
 Grant subdirectories. Never grant the JuiceFS volume root. Keep grant roots and their ancestors under controller administration.
+
+## Try an offline volume
+
+From the checkout, run the two-identity test without a cloud configuration.
+
+```sh
+make test-linux
+```
+
+The test builds the worker and starts disposable Linux containers. The tests run
+with networking disabled and create a fresh JuiceFS volume backed by SQLite and
+local file objects. They verify a writer and a read-only peer, scoped file views,
+and artifact handoffs. Initial image builds may need to download dependencies.
+
+For an interactive experiment, create your own fresh volume on a Linux worker
+with JuiceFS and FUSE already available.
+
+```sh
+demo=$(mktemp -d)
+mkdir "$demo/mount" "$demo/objects" "$demo/cache"
+juicefs format --no-update --storage file --bucket "$demo/objects" \
+  "sqlite3://$demo/meta.db" swarm-demo
+juicefs mount --no-internal --backup-meta 0 --cache-dir "$demo/cache" \
+  "sqlite3://$demo/meta.db" "$demo/mount"
+```
+
+Keep the mount running. Follow the gateway setup guide to prepare the runtime,
+cgroup, and SSH keys. Set the example `gateway.json` project `Root` to
+`$demo/mount/data` and `RunsRoot` to `$demo/mount/runs`. Create those directories
+and the granted sources `data/project/frontend` and `data/project/backend` on
+the mount. Use separate SSH keys for Alice and Bob. Start the gateway with
+`swarm-fs serve --config gateway.json`. Alice can write under `/frontend` and
+Bob can read those files while writing to `/backend`. [Gateway setup](/swarm-fs/admin/gateway/)
+
+The same operator-managed approach works with a JuiceFS build that includes
+your chosen metadata and object-storage drivers. Mount the initialized volume
+with `--no-internal` before starting the gateway. For a different filesystem,
+validate role isolation and the filesystem operations your workloads use.
+Versioned publishing requires atomic hard links and directory sync.
 
 ## Where your data lives
 

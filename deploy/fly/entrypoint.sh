@@ -31,12 +31,14 @@ done
 
 cgroup_parent=$cgroup_root/anton-fs-tasks
 demo_id=${ANTONFS_DEMO_ID:-}
-if [[ -n $demo_id ]]; then
-    if [[ ! $demo_id =~ ^[0-9a-f]{32}$ ]]; then
-        echo 'Invalid demo deployment identity.' >&2
+team_id=${ANTONFS_TEAM_ID:-}
+deployment_id=$demo_id$team_id
+if [[ -n $deployment_id ]]; then
+    if [[ ! $deployment_id =~ ^[0-9a-f]{32}$ ]]; then
+        echo 'Invalid preset deployment identity.' >&2
         exit 1
     fi
-    cgroup_parent+=-$demo_id
+    cgroup_parent+=-$deployment_id
 fi
 probe=/run/anton-fs-preflight
 probe_mounted=0
@@ -199,6 +201,11 @@ if [[ -n $demo_id ]]; then
         chmod 0444 "$seed/train.csv"
         mv -- "$seed/train.csv" "$lab/datasets/train.csv"
         rmdir -- "$seed"
+    fi
+else
+    bash /opt/anton-fs/storage.sh verify-mount /run/anton-fs/storage.env
+    if [[ -n $team_id ]]; then
+        /usr/local/bin/anton-fs team-provision "$team_id"
     fi
 fi
 # Messaging is an optional independent process. Its exit does not stop the

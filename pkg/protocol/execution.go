@@ -25,6 +25,12 @@ type RunRequest struct {
 
 const MaxOutputBytes = 1 << 20
 
+const (
+	RunNotStarted = "not_started"
+	RunFinished   = "finished"
+	RunUnknown    = "unknown"
+)
+
 // Result is returned after the sandbox and its descendants have stopped.
 // Output is bounded text; use project files for binary or large artifacts.
 type RunResult struct {
@@ -34,4 +40,6 @@ type RunResult struct {
 	Truncated bool
 	ExitCode  int
 	Error     string `json:",omitempty"`
+	Code      string `json:"code,omitempty"`
+	Outcome   string `json:"outcome,omitempty"`
 }

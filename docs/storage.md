@@ -29,6 +29,8 @@ PostgreSQL Compose service instead. Restrict access to the controller user.
 
 Set `META_PASSWORD` to the PostgreSQL role's password in that environment file.
 Keep the file private (`chmod 600 .env`) and leave the password out of `META_URL`.
+Omit the PostgreSQL port to use the default, or specify a numeric port from 1
+through 65535. Enclose IPv6 addresses in brackets, as in `postgres://USER@[::1]:5432/DATABASE`.
 The helper sources the environment file as trusted shell code. Tasks must not be
 able to modify it.
 
@@ -116,6 +118,14 @@ directory. It reads the bucket settings and R2 credentials from the existing
 volume metadata. It does not override an existing volume's storage configuration.
 It never formats automatically. Use the layout and launcher instructions in the
 [sandbox guide](sandbox.md) after the mount is ready.
+
+`ACCESS_KEY`, `SECRET_KEY`, and `JUICEFS_VOLUME` are creation inputs. Packaged
+workers omit them and check the actual bucket and internal-control policy before
+serving. Run `bash scripts/storage.sh verify-mount /etc/juicefs-agent/storage.env`
+to perform the same check on a manual mount.
+
+For an offline two-identity test and the operator-managed mount workflow, see
+the [storage guide](../website/src/content/docs/admin/storage.md#try-an-offline-volume).
 
 [Upstream R2 guidance](https://juicefs.com/docs/community/how_to_setup_object_storage/#r2)
 warns about listing-order compatibility for maintenance operations and requires

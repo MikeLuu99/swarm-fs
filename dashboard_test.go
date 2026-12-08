@@ -72,6 +72,7 @@ func newAdminFixture(t *testing.T, publish func(context.Context, []byte) (bool, 
 	return f
 }
 
+// CONTRACT: encoding/json.Marshal accepts endpoint-specific request bodies, including malformed test fixtures.
 func (f *adminFixture) request(t *testing.T, method, endpoint string, body any) *http.Response {
 	t.Helper()
 	data, err := json.Marshal(body)

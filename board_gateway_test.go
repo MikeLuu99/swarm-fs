@@ -30,7 +30,9 @@ import (
 func TestBoardUsesAuthenticatedProjectAndAuthor(t *testing.T) {
 	f := newGatewayFixture(t)
 	f.config.Board = &board.Config{Directory: filepath.Join(f.dir, "boards"), Namespace: "filesystem"}
-	f.config.Projects["other"] = f.config.Projects["acme"]
+	otherPolicy := f.config.Projects["acme"]
+	otherPolicy.RunsRoot = filepath.Join(f.dir, "other-runs")
+	f.config.Projects["other"] = otherPolicy
 	u := f.config.Users["alice"]
 	u.Projects["other"] = []string{"frontend"}
 	f.config.Users["alice"] = u

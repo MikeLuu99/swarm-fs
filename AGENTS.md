@@ -21,7 +21,10 @@ The configured storage stack is Cloudflare R2 (S3 API) and PostgreSQL metadata.
 ```sh
 make build           # bin/swarm-fs
 make test            # go test -race ./...
+make verify          # bounded Go fuzzing and pinned TLC model checks
 make vet             # go vet ./...
+make lint            # golangci-lint and pinned anti-slop-go checks
+make lint-antislop   # run the anti-slop-go checks used by CI
 make fmt             # go fmt ./...
 make worker-build    # Linux image with the pinned upstream JuiceFS binary
 make worker-check    # validate root .env inside the Linux worker
@@ -33,6 +36,14 @@ The Go module requires Go 1.26 and uses `golang.org/x/crypto/ssh` and
 `github.com/pkg/sftp`. gVisor, Bubblewrap, cgroup v2, and FUSE tests require Linux.
 The default tests run on macOS and Linux; opt-in Linux integration tests are
 documented in `docs/sandbox.md` and `docs/mount.md`.
+
+Use a pinned swarm-fs CLI release for swarm collaboration exercises and
+end-to-end agent smoke tests. Record the output of `swarm-fs version` with the
+run. Use a build from the checkout when verifying changes to swarm-fs itself.
+For a swarm-fs exercise, give each agent its own approved profile. Have agents
+publish and consume project artifacts through the released CLI or its MCP tools
+and use the project board for peer handoffs. Verify the handoff from the board
+and filesystem before reporting the exercise as a swarm-fs test.
 
 ## Boundaries
 

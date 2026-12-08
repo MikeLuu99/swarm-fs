@@ -3,8 +3,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 COPY scripts/install-gvisor.sh /tmp/install-gvisor.sh
 RUN bash /tmp/install-gvisor.sh /opt/gvisor
 
-FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends bubblewrap busybox-static ca-certificates openssh-client sshfs fuse3 git && rm -rf /var/lib/apt/lists/*
+FROM debian:bookworm-slim AS client
+RUN apt-get update && apt-get install -y --no-install-recommends openssh-client && rm -rf /var/lib/apt/lists/*
+
+FROM client AS boundaries
+RUN apt-get update && apt-get install -y --no-install-recommends bubblewrap busybox-static ca-certificates sshfs fuse3 git && rm -rf /var/lib/apt/lists/*
 # Include only Bash and its shared libraries in the MCP guest fixture.
 RUN set -eu; \
     mkdir -p /fixture-bash/bin; \

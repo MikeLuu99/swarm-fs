@@ -27,6 +27,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strings"
 
 	"github.com/MikeLuu99/swarm-fs/internal/boardconfig"
 	"github.com/MikeLuu99/swarm-fs/internal/boardrpc"
@@ -63,6 +65,7 @@ type ExecutionConfig struct {
 	Projects      []string
 	MaxSeconds    int
 	MaxConcurrent int
+	Roles         map[string][]string `json:",omitempty"`
 }
 
 type User = identity.User
@@ -78,6 +81,7 @@ type access struct {
 	user, project string
 	policy        sandbox.Policy
 	revision      [32]byte
+	execution     executionPolicy
 }
 
 func ReadConfig(file string) (*Config, error) {
@@ -91,37 +95,64 @@ func ReadConfig(file string) (*Config, error) {
 // DecodeConfig validates a trusted policy before it is written or served.
 func DecodeConfig(data []byte) (*Config, error) {
 	var cfg Config
+	if err := cfg.Decode(data); err != nil {
+		return nil, err
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	return &cfg, nil
+}
+
+// Decode reads the JSON structure, retaining defaults for omitted fields.
+// Setup callers must validate the effective configuration before using it.
+func (cfg *Config) Decode(data []byte) error {
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
-	if err := d.Decode(&cfg); err != nil {
-		return nil, err
+	if err := d.Decode(cfg); err != nil {
+		return err
 	}
 	if err := d.Decode(new(any)); err != io.EOF {
-		return nil, fmt.Errorf("expected one JSON configuration object")
+		return fmt.Errorf("expected one JSON configuration object")
 	}
+	return nil
+}
+
+// Validate checks the effective gateway configuration before it is saved or served.
+func (cfg *Config) Validate() error {
 	if !filepath.IsAbs(cfg.HostKeyFile) || !filepath.IsAbs(cfg.WorkerExecutable) || filepath.Clean(cfg.WorkerExecutable) != cfg.WorkerExecutable {
-		return nil, fmt.Errorf("host key and sandbox worker executable must be absolute paths")
+		return fmt.Errorf("host key and sandbox worker executable must be absolute paths")
 	}
 	if err := cfg.Runner.Validate(); err != nil {
-		return nil, err
+		return err
 	}
 	if cfg.Listen == "" || cfg.MaxSessionSeconds < 1 || cfg.MaxSessionSeconds > 86400 || cfg.MaxConnections < 1 || cfg.MaxConnections > 4096 {
-		return nil, fmt.Errorf("listen address, session lifetime (1..86400 seconds), and connection limit (1..4096) required")
+		return fmt.Errorf("listen address, session lifetime (1..86400 seconds), and connection limit (1..4096) required")
 	}
 	if e := cfg.Execution; e != nil {
 		if cfg.Runner.Type != "gvisor" || e.MaxSeconds < 1 || e.MaxSeconds > cfg.MaxSessionSeconds || e.MaxConcurrent < 1 || e.MaxConcurrent > cfg.MaxConnections || len(e.Projects) == 0 {
-			return nil, fmt.Errorf("execution requires gvisor, a session-bounded duration, concurrency within the connection limit, and explicit projects")
+			return fmt.Errorf("execution requires gvisor, a session-bounded duration, concurrency within the connection limit, and explicit projects")
 		}
 		seen := map[string]bool{}
 		for _, project := range e.Projects {
 			if _, ok := cfg.Projects[project]; !ok || seen[project] {
-				return nil, fmt.Errorf("execution requires unique existing projects")
+				return fmt.Errorf("execution requires unique existing projects")
 			}
 			seen[project] = true
 		}
+		for project, roles := range e.Roles {
+			if !seen[project] || len(roles) == 0 {
+				return fmt.Errorf("execution role restrictions require an enabled project and at least one role")
+			}
+			for _, role := range roles {
+				if _, ok := cfg.Projects[project].Roles[role]; !ok {
+					return fmt.Errorf("unknown execution role %q in project %q", role, project)
+				}
+			}
+		}
 	}
 	if cfg.BoardServiceSocket != "" && (!filepath.IsAbs(cfg.BoardServiceSocket) || filepath.Clean(cfg.BoardServiceSocket) != cfg.BoardServiceSocket || cfg.BoardServiceSocket == "/") {
-		return nil, fmt.Errorf("invalid board service socket")
+		return fmt.Errorf("invalid board service socket")
 	}
 	if cfg.Board != nil {
 		var roots []string
@@ -133,39 +164,83 @@ func DecodeConfig(data []byte) (*Config, error) {
 			socket = boardrpc.DefaultSocket
 		}
 		if err := boardconfig.ValidateRoots(*cfg.Board, socket, roots); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	for project, p := range cfg.Projects {
 		if !identifier.MatchString(project) || len(p.Agents) != 0 {
-			return nil, fmt.Errorf("project %q: use Users memberships, not Policy.Agents", project)
+			return fmt.Errorf("project %q: use Users memberships, not Policy.Agents", project)
 		}
 	}
+	if err := cfg.validateProjectIsolation(); err != nil {
+		return err
+	}
 	if err := cfg.validatePublish(); err != nil {
-		return nil, err
+		return err
 	}
 	for name, user := range cfg.Users {
 		if !identifier.MatchString(name) || len(user.PublicKeys) == 0 {
-			return nil, fmt.Errorf("invalid user %q or missing public keys", name)
+			return fmt.Errorf("invalid user %q or missing public keys", name)
 		}
 		for _, line := range user.PublicKeys {
 			if _, err := ParsePublicKey(line); err != nil {
-				return nil, fmt.Errorf("invalid public key for user %s: %w", name, err)
+				return fmt.Errorf("invalid public key for user %s: %w", name, err)
 			}
 		}
 		for name, roles := range user.Projects {
 			p, ok := cfg.Projects[name]
 			if !ok || len(roles) == 0 {
-				return nil, fmt.Errorf("unknown project %q or empty roles", name)
+				return fmt.Errorf("unknown project %q or empty roles", name)
 			}
 			for _, role := range roles {
 				if _, ok := p.Roles[role]; !ok {
-					return nil, fmt.Errorf("unknown role %q in project %s", role, name)
+					return fmt.Errorf("unknown role %q in project %s", role, name)
 				}
 			}
 		}
 	}
-	return &cfg, nil
+	return nil
+}
+
+// validateProjectIsolation checks the worker path layout without requiring the
+// volume to be mounted. The runner also checks the actual paths for symlinks.
+func (cfg *Config) validateProjectIsolation() error {
+	for name, project := range cfg.Projects {
+		for owner, other := range cfg.Projects {
+			protected := []string{other.RunsRoot, other.StateRoot, other.RuntimeRoot}
+			for _, grants := range project.Roles {
+				for _, grant := range grants {
+					source := filepath.Join(project.Root, grant.Path)
+					for _, root := range protected {
+						if projectPathsOverlap(source, root) {
+							return fmt.Errorf("project %q grant %q overlaps protected storage of project %q", name, grant.Path, owner)
+						}
+					}
+				}
+			}
+			if name == owner {
+				continue
+			}
+			for _, private := range []string{project.RunsRoot, project.StateRoot} {
+				for _, root := range protected {
+					if projectPathsOverlap(private, root) {
+						return fmt.Errorf("project %q private storage overlaps protected storage of project %q", name, owner)
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func projectPathsOverlap(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	separator := string(filepath.Separator)
+	return a == b || strings.HasPrefix(a, strings.TrimSuffix(b, separator)+separator) ||
+		strings.HasPrefix(b, strings.TrimSuffix(a, separator)+separator)
 }
 
 // ParsePublicKey accepts exactly one ordinary key, without authorized_keys
@@ -180,6 +255,10 @@ func ReadFilesystemConfig(file string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	return decodeFilesystemConfig(data)
+}
+
+func decodeFilesystemConfig(data []byte) (*Config, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return nil, err
@@ -187,7 +266,7 @@ func ReadFilesystemConfig(file string) (*Config, error) {
 	delete(fields, "Board")
 	delete(fields, "BoardServiceSocket")
 	delete(fields, "BoardEnabled")
-	data, err = json.Marshal(fields)
+	data, err := json.Marshal(fields)
 	if err != nil {
 		return nil, err
 	}
@@ -200,30 +279,47 @@ func (c *Config) authorize(login string, key ssh.PublicKey) (access, error) {
 		return access{}, err
 	}
 	name, project := principal.User, principal.Project
-	selected := project != ""
-	user := c.Users[name]
 	a := access{user: name, project: project}
-	if selected {
-		roles := user.Projects[project]
+	if project != "" {
+		roles := c.Users[name].Projects[project]
 		p, ok := c.Projects[project]
 		if !ok || len(roles) == 0 {
 			return access{}, os.ErrPermission
 		}
 		p.Agents = map[string][]string{name: roles}
+		selectedRoles := make(map[string][]sandbox.Grant, len(roles))
+		for _, role := range roles {
+			selectedRoles[role] = p.Roles[role]
+		}
+		p.Roles = selectedRoles
 		a.policy = p
+		a.execution = c.executionFor(a)
 	}
-	// Detect key, membership, policy, worker, or lifetime changes during a session.
+	// Authentication checks the current key and membership on every policy read.
+	// The file revision covers only the selected worker view.
 	data, err := json.Marshal(struct {
-		User      User
-		Policy    sandbox.Policy
-		Worker    string
-		Lifetime  int
-		Runner    sandbox.RunnerConfig
-		Execution *ExecutionConfig
-	}{user, a.policy, c.WorkerExecutable, c.MaxSessionSeconds, c.Runner, c.Execution})
+		Policy   sandbox.Policy
+		Worker   string
+		Lifetime int
+		Runner   sandbox.RunnerConfig
+	}{a.policy, c.WorkerExecutable, c.MaxSessionSeconds, c.Runner})
 	if err != nil {
 		return access{}, errors.New("cannot resolve access policy")
 	}
 	a.revision = sha256.Sum256(data)
 	return a, nil
+}
+
+type executionPolicy struct{ maxSeconds, maxConcurrent int }
+
+func (c *Config) executionFor(a access) executionPolicy {
+	e := c.Execution
+	if e == nil || !slices.Contains(e.Projects, a.project) {
+		return executionPolicy{}
+	}
+	if roles, restricted := e.Roles[a.project]; restricted &&
+		!slices.ContainsFunc(a.policy.Agents[a.user], func(role string) bool { return slices.Contains(roles, role) }) {
+		return executionPolicy{}
+	}
+	return executionPolicy{maxSeconds: e.MaxSeconds, maxConcurrent: e.MaxConcurrent}
 }

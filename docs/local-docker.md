@@ -32,6 +32,8 @@ Initialize a **new** private deployment directory with your existing storage
 configuration and gateway policy:
 
 ```sh
+swarm-fs host init --dry-run --env .env --gateway /absolute/path/gateway.json \
+  --host-key /absolute/path/host_key
 swarm-fs host init --env .env --gateway /absolute/path/gateway.json \
   --host-key /absolute/path/host_key
 swarm-fs host up
@@ -44,6 +46,19 @@ must already exist on the initialized volume. See [storage setup](storage.md)
 and [gateway setup](mount.md#administrator-prepare-the-gateway) for a fresh
 installation. `host init` does not create a project, grant a role, connect to
 cloud services, initialize a volume, or migrate metadata.
+
+For hosted setup, `Users` and `Projects` can stand on their own. Projects
+supply their data and runs roots, task identities, resource limits, and roles.
+The CLI supplies the gateway listener, host key and executable paths, gVisor
+runner, and runtime root. Omitted session limits default to 3,600 seconds and
+64 connections. Project paths and any `Publish.Directory` under
+`JUICEFS_MOUNTPOINT` are translated to `/srv/juicefs` inside the worker.
+
+The dry run validates the resulting policy, including each identity's combined
+role grants, before storing deployment files. Checking directory existence and
+symlinks requires access to the mounted volume on the worker.
+
+Pass `--no-board` to omit messaging and its Docker volume on a new deployment.
 
 `--host-key` preserves the gateway's existing identity. Omit it only when you
 create a new gateway. The CLI then generates an Ed25519 host key. Users of a
@@ -67,6 +82,9 @@ back up the host identity.
 
 Initialization refuses to overwrite an existing directory. All host commands and `login --local` accept `--state-dir DIR`.
 Use the same path consistently when you select a non-default deployment.
+Lifecycle commands check which state directory started the Docker worker.
+To switch deployments, run `swarm-fs host down` with the current worker's
+state directory before starting the next one.
 
 The storage `.env` is trusted shell configuration, just as with `storage.sh`.
 Initialization normalizes the in-container paths and preserves users, role
@@ -146,15 +164,12 @@ storage, grants, and host identity for CLI management, run from the checkout:
 ```sh
 swarm-fs host init --env bin/local/storage.secret \
   --gateway bin/local/gateway.secret --host-key bin/local/host_key.secret
-swarm-fs host status
 ```
 
-Both methods address the same Compose project, `anton-fs-local`. Only one worker
-is supported per Docker host because its cgroup parent is fixed. `host init`
-does not restart the existing worker. A subsequent `host up` may recreate it
-with the copied configuration and disconnect active mounts. Use one management
-method consistently afterward. Editing old `bin/local` files does not update
-the private copies that the CLI uses.
+Both methods use the same Compose project, `anton-fs-local`. After initializing
+the CLI deployment, unmount active clients and stop the Make-managed worker with
+`make local-down`. Then start the CLI-managed worker with `swarm-fs host up`.
+Use the CLI state directory for future policy changes and lifecycle commands.
 
 ## Troubleshooting
 

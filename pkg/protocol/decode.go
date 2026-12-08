@@ -24,6 +24,8 @@ import (
 )
 
 // Decode accepts exactly one bounded JSON object, including trailing whitespace.
+//
+// CONTRACT: encoding/json.Decoder.Decode accepts the caller's destination pointer.
 func Decode(reader io.Reader, value any, maximum int) error {
 	data, err := io.ReadAll(io.LimitReader(reader, int64(maximum)+1))
 	if err != nil || len(data) > maximum {

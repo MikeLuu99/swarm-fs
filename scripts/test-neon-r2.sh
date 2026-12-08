@@ -10,8 +10,8 @@ fi
 storage_config=$1
 suite=${SWARM_REMOTE_SUITE:-full}
 case "$suite" in
-    full|publish) ;;
-    *) echo 'SWARM_REMOTE_SUITE must be full or publish' >&2; exit 1 ;;
+    full|publish|regressions|batch) ;;
+    *) echo 'SWARM_REMOTE_SUITE must be full, publish, regressions, or batch' >&2; exit 1 ;;
 esac
 arch=$(docker image inspect anton-fs-worker --format '{{.Architecture}}')
 case "$arch" in amd64|arm64) ;; *) echo 'unsupported worker architecture' >&2; exit 1 ;; esac
@@ -111,8 +111,17 @@ if [[ $SWARM_REMOTE_SUITE == publish ]]; then
 else
     /mount.test -test.v -test.timeout 3m -test.run "^TestNeonR2PersistenceIntegration$"
     if [[ $SWARM_REMOTE_PHASE == write ]]; then
-        /suite.test -test.v -test.timeout 10m -test.run "^Test(Bubblewrap|GVisor|Sandbox|Runner)"
-        ANTONFS_TEST_BINARY=/anton-fs /mount.test -test.v -test.timeout 30m -test.run "^TestMountGatewayIntegration$"
+        if [[ $SWARM_REMOTE_SUITE == regressions ]]; then
+            /mount.test -test.v -test.timeout 30s -test.run "^TestRemoteExecutionJSONBeforeDispatch$"
+            ANTONFS_TEST_BINARY=/anton-fs /mount.test -test.v -test.timeout 5m \
+                -test.run "^TestMountGatewayIntegration$/^(bubblewrap|gvisor)$/^(project-isolation|publish)$"
+        elif [[ $SWARM_REMOTE_SUITE == batch ]]; then
+            ANTONFS_TEST_BINARY=/anton-fs /mount.test -test.v -test.timeout 8m \
+                -test.run "^TestMountGatewayIntegration$/^(bubblewrap|gvisor)$/^batch-reads$"
+        else
+            /suite.test -test.v -test.timeout 10m -test.run "^Test(Bubblewrap|GVisor|Sandbox|Runner)"
+            ANTONFS_TEST_BINARY=/anton-fs /mount.test -test.v -test.timeout 30m -test.run "^TestMountGatewayIntegration$"
+        fi
         retain=1
     fi
 fi
@@ -123,6 +132,10 @@ fi
 done
 if [[ $suite == publish ]]; then
     echo 'Remote publish CLI, property, concurrent-writer, cancellation, and fresh-client readback checks passed.'
+elif [[ $suite == regressions ]]; then
+    echo 'Remote gateway regressions, fresh-client persistence, and R2-fetch checks passed. Public result: persistence.json'
+elif [[ $suite == batch ]]; then
+    echo 'Remote batch reads, fresh-client persistence, and R2-fetch checks passed. Public results: batch-reads.json, persistence.json'
 else
     printf 'Remote boundary, latency, fresh-client persistence and R2-fetch checks passed.\nPublic result files: bubblewrap.json, gvisor.json, persistence.json\n'
 fi

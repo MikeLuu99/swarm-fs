@@ -21,7 +21,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"time"
@@ -35,6 +34,7 @@ func hostCommand(ctx context.Context, args []string) error {
 		_, _ = fmt.Fprintln(os.Stdout, `Host swarm-fs locally with Docker / OrbStack:
   swarm-fs host init --env .env --gateway gateway.json [--dry-run] [--no-board] [--host-key KEY] [--source CHECKOUT | --image IMAGE]
   swarm-fs host init --preset demo [--dry-run] [--state-dir DIR] [--port PORT] [--source CHECKOUT | --image IMAGE]
+  swarm-fs host init --preset team --env FILE --project NAME --writer NAME=KEY.pub [--reviewer NAME=KEY.pub] [--execute] [--dry-run]
   swarm-fs host up [--build=false] [--cache]
   swarm-fs host status
   swarm-fs host logs [--follow]
@@ -47,7 +47,8 @@ Use --dry-run to validate the planned deployment without creating its files.
 An omitted --host-key generates a new gateway identity for a new deployment.
 The default deployment mounts existing PostgreSQL/R2 storage. The demo preset
 uses a new private Docker volume, synthetic data, and two SSH profiles.
-Only localhost is exposed.
+The team preset creates a new project in an existing PostgreSQL/R2 volume.
+Use an SSH tunnel to reach the loopback listener from another machine.
 New deployments retain a worker read cache on a dedicated Docker volume.
 Use host up --cache to opt an older deployment into persistence.
 Run 'swarm-fs doctor' to check Docker or 'swarm-fs doctor --mount' for client tools.`)
@@ -66,8 +67,19 @@ Run 'swarm-fs doctor' to check Docker or 'swarm-fs doctor --mount' for client to
 	var env, gatewayFile, hostKey, source, image, preset *string
 	var port *int
 	var build, follow, cache, dryRun, noBoard bool
+	team := localhost.TeamOptions{}
 	if action == "init" {
-		preset = f.String("preset", "", "demo for a self-contained training workspace")
+		preset = f.String("preset", "", "demo for a local sample or team for a new project on existing storage")
+		f.StringVar(&team.Project, "project", "", "team project name")
+		f.BoolVar(&team.Execute, "execute", false, "enable sandboxed execution for team writers")
+		f.Func("writer", "approved team writer as NAME=KEY.pub (repeatable)", func(value string) error {
+			team.Writers = append(team.Writers, value)
+			return nil
+		})
+		f.Func("reviewer", "approved read-only reviewer as NAME=KEY.pub (repeatable)", func(value string) error {
+			team.Reviewers = append(team.Reviewers, value)
+			return nil
+		})
 		env = f.String("env", ".env", "existing trusted PostgreSQL/R2 shell configuration")
 		gatewayFile = f.String("gateway", "", "existing administrator-owned gateway JSON")
 		hostKey = f.String("host-key", "", "existing unencrypted gateway host private key; omit to generate a new key")
@@ -93,10 +105,26 @@ Run 'swarm-fs doctor' to check Docker or 'swarm-fs doctor --mount' for client to
 	if action == "init" {
 		used := make(map[string]bool)
 		f.Visit(func(arg *flag.Flag) { used[arg.Name] = true })
-		if *preset != "" && *preset != "demo" {
+		if *preset != "" && *preset != "demo" && *preset != "team" {
 			return fmt.Errorf("unknown host preset %q", *preset)
 		}
+		if *preset != "team" && (used["project"] || used["writer"] || used["reviewer"] || used["execute"]) {
+			return fmt.Errorf("--project, --writer, --reviewer, and --execute require --preset team")
+		}
 		demo := *preset == "demo"
+		var teamOptions *localhost.TeamOptions
+		if *preset == "team" {
+			if used["gateway"] {
+				return fmt.Errorf("choose --preset team to generate a policy or --gateway to use your own")
+			}
+			teamOptions = &team
+			if !used["state-dir"] {
+				*dir = filepath.Join(filepath.Dir(defaultDir), "team")
+			}
+			if !used["port"] {
+				*port = 2225
+			}
+		}
 		if demo {
 			if used["env"] || used["gateway"] || used["host-key"] {
 				return fmt.Errorf("demo creates its own storage and SSH identities; use a new state directory without --env, --gateway, or --host-key")
@@ -112,23 +140,22 @@ Run 'swarm-fs doctor' to check Docker or 'swarm-fs doctor --mount' for client to
 				*image = "swarm-fs-worker:" + releaseVersion
 			}
 		}
-		if err := localhost.Init(ctx, localhost.Options{Dir: *dir, Env: *env, Gateway: *gatewayFile, HostKey: *hostKey, Source: *source, Image: *image, Port: *port, DryRun: dryRun, NoBoard: noBoard, Demo: demo}); err != nil {
+		if err := localhost.Init(ctx, localhost.Options{Dir: *dir, Env: *env, Gateway: *gatewayFile, HostKey: *hostKey, Source: *source, Image: *image, Port: *port, DryRun: dryRun, NoBoard: noBoard, Demo: demo, Team: teamOptions}); err != nil {
 			return err
 		}
 		if dryRun {
 			_, _ = fmt.Fprintln(os.Stdout, "Local deployment configuration is valid. Run host init without --dry-run to create it.")
+			if teamOptions != nil {
+				_, _ = fmt.Fprintf(os.Stdout, "Team project %q on port %d with %d writers and %d reviewers. Storage is checked when the worker starts.\n",
+					team.Project, *port, len(team.Writers), len(team.Reviewers))
+			}
 			return nil
 		}
 		_, _ = fmt.Fprintln(os.Stdout, "Prepared private local deployment:", *dir)
 		_, _ = fmt.Fprintln(os.Stdout, "Run swarm-fs host up with the same --state-dir.")
 		return nil
 	}
-	if cache {
-		if err := localhost.EnableCache(ctx, *dir); err != nil {
-			return err
-		}
-	}
-	if err := localhost.Run(ctx, *dir, action, build, follow, os.Stdout, os.Stderr); err != nil {
+	if err := localhost.Run(ctx, *dir, action, localhost.RunOptions{Build: build, Follow: follow, Cache: cache}, os.Stdout, os.Stderr); err != nil {
 		return err
 	}
 	if action == "up" {
@@ -147,6 +174,10 @@ Run 'swarm-fs doctor' to check Docker or 'swarm-fs doctor --mount' for client to
 		if host.Demo {
 			_, _ = fmt.Fprintln(os.Stdout, "Demo project: lab. Use writer.json or reviewer.json from the state directory with --profile.")
 			return nil
+		}
+		if host.Team != "" {
+			_, _ = fmt.Fprintln(os.Stdout, "Team project", host.Team)
+			_, _ = fmt.Fprintln(os.Stdout, "Gateway public host key:", filepath.Join(*dir, "host_key.pub"))
 		}
 		_, _ = fmt.Fprintln(os.Stdout, "Sign in: swarm-fs login --local --user NAME --identity KEY (use the same --state-dir).")
 		_, _ = fmt.Fprintln(os.Stdout, "Use swarm-fs projects to verify authentication; the worker health check verifies its listener.")
@@ -175,14 +206,16 @@ func doctorCommand(ctx context.Context, args []string) error {
 	if err := mountclient.CheckDependencies(ctx, *backend); err != nil {
 		return err
 	}
-	if runtime.GOOS == "linux" {
-		if _, err := exec.LookPath("fusermount3"); err != nil {
-			return fmt.Errorf("install fuse3 (fusermount3 is required for unmounting)")
-		}
+	if err := mountclient.CheckMountHost(); err != nil {
+		return err
 	}
 	_, _ = fmt.Fprintln(os.Stdout, "OK: OpenSSH and SSHFS client tools.")
 	if runtime.GOOS == "darwin" {
-		_, _ = fmt.Fprintln(os.Stdout, "macFUSE must also be installed and its extension enabled; a real mount verifies that setup.")
+		if *backend == "fskit" {
+			_, _ = fmt.Fprintln(os.Stdout, "Enable macFUSE in System Settings → General → Login Items & Extensions → File System Extensions. A real mount verifies the setup.")
+		} else {
+			_, _ = fmt.Fprintln(os.Stdout, "The default backend requires macFUSE system software approval in Privacy & Security. A real mount verifies the setup.")
+		}
 	}
 	_, _ = fmt.Fprintln(os.Stdout, "No mount or cloud connection performed.")
 	return nil

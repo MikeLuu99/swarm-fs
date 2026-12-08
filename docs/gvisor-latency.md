@@ -45,3 +45,6 @@ Raw observations and environment details: [bubblewrap.json](benchmarks/2026-11-2
 For an operational decision, repeat on the intended Linux worker with representative Neon/R2 data, dependency installs, concurrent agents, larger files, and end-to-end model/tool workloads. This local result supports a startup-overhead comparison, not a production capacity or pricing claim.
 
 Follow-up: [Neon/R2 validation and remote latency measurements](neon-r2-validation.md).
+
+See the [Firecracker comparison](firecracker-latency.md) for the December 6
+startup and file-operation measurements on local storage and Neon/R2.

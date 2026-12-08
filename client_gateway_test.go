@@ -17,6 +17,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"encoding/pem"
@@ -30,6 +31,7 @@ import (
 	"github.com/MikeLuu99/swarm-fs/internal/board"
 	"github.com/MikeLuu99/swarm-fs/internal/gateway"
 	"github.com/MikeLuu99/swarm-fs/pkg/client"
+	"github.com/MikeLuu99/swarm-fs/pkg/protocol"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 )
@@ -41,6 +43,29 @@ func fixtureClient(t *testing.T, f *gatewayFixture, user string, signer ssh.Sign
 		t.Fatal(err)
 	}
 	return c
+}
+
+func TestExperimentValidatesPathsBeforeConnecting(t *testing.T) {
+	for _, test := range []struct {
+		flags []string
+		dir   string
+		want  string
+	}{
+		{nil, "/", "run directory must be a clean absolute path"},
+		{nil, "/experiments/../outside", "run directory must be a clean absolute path"},
+		{[]string{"--dataset", "/data/../elsewhere"}, "/experiments/demo", "dataset must be a clean absolute path"},
+		{[]string{"--dataset-sha256", strings.Repeat("b", 64)}, "/experiments/demo", "--dataset-sha256 requires --dataset"},
+		{[]string{"--dataset", "/datasets/train.csv", "--dataset-sha256", "bad"}, "/experiments/demo", "64 hexadecimal digits"},
+		{[]string{"--checkpoint", "../other"}, "/experiments/demo", "checkpoint must be a clean relative path"},
+		{[]string{"--checkpoint", "run.json"}, "/experiments/demo", "checkpoint must be a clean relative path"},
+	} {
+		args := append([]string{"init", "--profile", "/missing-profile"}, test.flags...)
+		args = append(args, "acme", test.dir)
+		var output bytes.Buffer
+		if err := experimentCommand(t.Context(), args, &output); err == nil || !strings.Contains(err.Error(), test.want) || output.Len() != 0 {
+			t.Fatalf("invalid experiment %v: %v %q", args, err, output.String())
+		}
+	}
 }
 
 func TestMountFreeClientBoardAndAuthentication(t *testing.T) {
@@ -144,7 +169,7 @@ func TestMountFreeClientBoardAndAuthentication(t *testing.T) {
 }
 
 func TestRemoteExecutionAdmission(t *testing.T) {
-	for _, mode := range []string{"disabled", "other project", "unknown fields", "oversized", "revoked body", "duration", "not absolute"} {
+	for _, mode := range []string{"disabled", "other project", "unknown fields", "oversized", "revoked body", "duration", "not absolute", "wrong role", "changed execution"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newGatewayFixture(t)
 			f.pollInterval = time.Hour
@@ -153,10 +178,15 @@ func TestRemoteExecutionAdmission(t *testing.T) {
 				f.config.Runner.Executable = "/missing-runsc"
 				projects := []string{"acme"}
 				if mode == "other project" {
-					f.config.Projects["other"] = f.config.Projects["acme"]
+					other := f.config.Projects["acme"]
+					other.RunsRoot = filepath.Join(f.dir, "other-runs")
+					f.config.Projects["other"] = other
 					projects = []string{"other"}
 				}
 				f.config.Execution = &gateway.ExecutionConfig{Projects: projects, MaxSeconds: 5, MaxConcurrent: 1}
+				if mode == "wrong role" {
+					f.config.Execution.Roles = map[string][]string{"acme": {"backend"}}
+				}
 			}
 			f.save(t)
 			f.start(t)
@@ -194,6 +224,9 @@ func TestRemoteExecutionAdmission(t *testing.T) {
 				u.Projects = nil
 				f.config.Users["alice"] = u
 				f.save(t)
+			case "changed execution":
+				f.config.Execution.MaxSeconds = 4
+				f.save(t)
 			}
 			_, _ = stdin.Write([]byte(body))
 			_ = stdin.Close()
@@ -201,12 +234,51 @@ func TestRemoteExecutionAdmission(t *testing.T) {
 				t.Fatal(err)
 			}
 			var result client.RunResult
-			if err := json.Unmarshal([]byte(out.String()), &result); err != nil || result.Error == "" {
+			wantCode := "invalid_argument"
+			switch mode {
+			case "disabled", "other project", "wrong role":
+				wantCode = "execution_disabled"
+			case "revoked body", "changed execution":
+				wantCode = "permission_denied"
+			}
+			if err := json.Unmarshal([]byte(out.String()), &result); err != nil || result.Error == "" || result.Outcome != "not_started" || result.Code != wantCode {
 				t.Fatalf("admitted: %s %v", out.String(), err)
 			}
 			runs, err := os.ReadDir(f.config.Projects["acme"].RunsRoot)
 			if err != nil || len(runs) != 0 {
 				t.Fatalf("rejected request allocated state: %v %v", runs, err)
+			}
+		})
+	}
+}
+
+func TestRemoteExecutionJSONBeforeDispatch(t *testing.T) {
+	f := newGatewayFixture(t)
+	profile := filepath.Join(f.dir, "profile.json")
+	data, err := json.Marshal(map[string]string{"Server": "127.0.0.1:1", "User": "alice", "HostKey": string(ssh.MarshalAuthorizedKey(f.host.PublicKey())), "IdentityFile": f.aliceKeyFile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(profile, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, code string
+		args       []string
+	}{
+		{"missing profile", "profile_error", []string{"--profile", profile + ".missing", "acme", "--", "/bin/true"}},
+		{"missing command", "invalid_argument", []string{"--profile", profile, "acme", "--"}},
+		{"bad timeout", "invalid_argument", []string{"--timeout=-1s", "acme", "--", "/bin/true"}},
+		{"bad flag", "invalid_argument", []string{"--unknown"}},
+		{"oversized command", "dispatch_failed", []string{"--profile", profile, "acme", "--", "/bin/true", strings.Repeat("a", protocol.MaxBoardRequestBytes)}},
+		{"connection refused", "dispatch_failed", []string{"--profile", profile, "acme", "--", "/bin/true"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout bytes.Buffer
+			err := clientCommand(t.Context(), append([]string{"exec", "--json", "--timeout=1s"}, tc.args...), &stdout)
+			var result client.RunResult
+			if parseErr := json.Unmarshal(stdout.Bytes(), &result); parseErr != nil || err == nil || result.Code != tc.code || result.Outcome != protocol.RunNotStarted || result.ExitCode != -1 || result.Error == "" {
+				t.Fatalf("command error=%v output=%s parse error=%v", err, stdout.Bytes(), parseErr)
 			}
 		})
 	}

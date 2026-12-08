@@ -24,10 +24,14 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestBubblewrapFailsClosed(t *testing.T) {
@@ -63,10 +67,114 @@ func TestBubblewrapFailsClosed(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(s.Mounts[0].Source, name), nil, 0600); err != nil {
 				t.Fatal(err)
 			}
-			if err := r.Run(context.Background(), s, &out, &out); err == nil || !strings.Contains(err.Error(), "--no-internal") {
-				t.Fatalf("exposed control file accepted: %v", err)
+			fd, err := openMountSource(s.Mounts[0].Source)
+			if err == nil {
+				_ = unix.Close(fd)
+			}
+			if err == nil || !strings.Contains(err.Error(), "--no-internal") {
+				t.Fatalf("exposed control file accepted or wrong error: %v", err)
 			}
 		})
+	}
+}
+
+func TestSandboxStagedMountIdentity(t *testing.T) {
+	if os.Getenv("SANDBOX_INTEGRATION") != "1" {
+		t.Skip("requires a privileged Linux worker")
+	}
+	root := t.TempDir()
+	source := filepath.Join(root, "source")
+	if err := os.Mkdir(source, 0700); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mounts, cleanup, err := stageMounts([]Mount{{Source: source, Target: "/work"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := cleanup(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := os.Rename(source, filepath.Join(root, "original")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(source, 0700); err != nil {
+		t.Fatal(err)
+	}
+	pinned, err := os.Stat(mounts[0].Source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(before, pinned) {
+		t.Fatal("staging changed directory identity after rename")
+	}
+}
+
+func TestSandboxCgroupKillFallback(t *testing.T) {
+	if os.Getenv("SANDBOX_INTEGRATION") != "1" {
+		t.Skip("requires a delegated Linux cgroup")
+	}
+	parent, err := os.MkdirTemp(os.Getenv("SANDBOX_CGROUP_PARENT"), "swarm-kill-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Remove(parent); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := writeControl(filepath.Join(parent, "cgroup.subtree_control"), "+cpu +memory +pids"); err != nil {
+		t.Fatal(err)
+	}
+	cg, err := newCgroup(parent, testPolicy(t).Limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := cg.close(); err != nil {
+			t.Error(err)
+		}
+	})
+	readOnly, err := os.Open(filepath.Join(cg.path, "cgroup.events"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cg.stop.Close(); err != nil {
+		_ = readOnly.Close()
+		t.Fatal(err)
+	}
+	cg.stop = readOnly
+	done := make(chan error, 2)
+	for range 2 {
+		cmd := exec.Command("/bin/sleep", "60")
+		cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(cg.dir.Fd())}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		go func() { done <- cmd.Wait() }()
+	}
+	if err := cg.kill(); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		select {
+		case err := <-done:
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) {
+				t.Fatalf("expected fallback to terminate process: %v", err)
+			}
+			status, ok := exit.Sys().(syscall.WaitStatus)
+			if !ok || status.Signal() != syscall.SIGKILL {
+				t.Fatalf("expected SIGKILL after fallback, got %v", exit)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("task process survived fallback cleanup")
+		}
 	}
 }
 
@@ -116,7 +224,8 @@ func testSandboxIntegration(t *testing.T, backend string) {
 		if mountRoot == "" {
 			mountRoot = parent
 		}
-		if err := checkJuiceFSControls(mountRoot); err == nil {
+		if fd, err := openMountSource(mountRoot); err == nil {
+			_ = unix.Close(fd)
 			t.Fatal("SANDBOX_DATA_PARENT must point to a JuiceFS mount root; granting it must be rejected")
 		}
 		base, err := os.MkdirTemp(parent, "juicefs-sandbox-test-")
@@ -172,7 +281,11 @@ func testSandboxIntegration(t *testing.T, backend string) {
 			t.Fatal(err)
 		}
 		defer func() { _ = listener.Close() }()
-		port := listener.Addr().(*net.TCPAddr).Port
+		address, ok := listener.Addr().(*net.TCPAddr)
+		if !ok {
+			t.Fatalf("expected TCP listener address, got %T", listener.Addr())
+		}
+		port := address.Port
 		common := fmt.Sprintf(`
 set -eu
 test -z "${JUICEFS_SECRET+x}"

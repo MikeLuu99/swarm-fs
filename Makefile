@@ -4,8 +4,9 @@ RUNTIME_IMAGE ?= swarm-fs-runtime:cpu
 REMOTE_STORAGE_CONFIG ?= $(CURDIR)/bin/local/storage.secret
 
 GOLANGCI_LINT ?= $(if $(wildcard bin/golangci-lint),bin/golangci-lint,golangci-lint)
+ANTISLOP = go run github.com/JacobJNilsson/anti-slop-go/cmd/antislop@v1.5.0
 
-.PHONY: runtime-build test-ml-cpu test-ml-neon-r2 build test vet lint lint-fmt fmt worker-build worker-check test-linux test-neon-r2 test-deploy local-up local-down local-status local-logs dashboard-build dashboard-check dashboard
+.PHONY: runtime-build test-ml-cpu test-ml-neon-r2 build test verify vet lint lint-antislop lint-antislop-audit lint-fmt fmt worker-build worker-check test-linux test-neon-r2 test-deploy local-up local-down local-status local-logs dashboard-build dashboard-check dashboard
 
 build:
 	go build -o bin/swarm-fs .
@@ -16,12 +17,22 @@ build:
 test:
 	go test -race ./...
 
+verify:
+	bash scripts/verify.sh
+
 vet:
 	go vet ./...
 
-lint:
+lint: lint-antislop
 	$(GOLANGCI_LINT) config verify
 	$(GOLANGCI_LINT) run ./...
+
+lint-antislop:
+	$(ANTISLOP) -safetyassert -nountypedmap -noanyparam -nointerfacereturn -justifypanic \
+		-noanyreturn -nolaundering -noadhoctypeswitch -noreflect -nomonkeypatch -noerrorassert ./...
+
+lint-antislop-audit:
+	$(ANTISLOP) ./...
 
 lint-fmt:
 	$(GOLANGCI_LINT) fmt ./...
@@ -72,6 +83,8 @@ test-deploy:
 	bash -n scripts/test-neon-r2.sh
 	bash -n scripts/test-ml-cpu.sh
 	bash -n scripts/test-host-demo.sh
+	sh -n scripts/test-host-reviewer.sh
+	bash -n scripts/verify.sh
 	bash -n deploy/runtime/setup.sh
 
 # Storage settings are mounted as private files, never Compose interpolation.

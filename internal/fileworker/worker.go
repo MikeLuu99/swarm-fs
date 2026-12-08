@@ -32,7 +32,10 @@ import (
 	"github.com/pkg/sftp"
 )
 
-var extensions sync.Once
+var configureExtensions = sync.OnceValue(func() error {
+	// Advertise only the extensions implemented by the worker.
+	return sftp.SetSFTPExtensions("posix-rename@openssh.com", "hardlink@openssh.com")
+})
 
 type stream struct {
 	io.Reader
@@ -86,12 +89,9 @@ func serve(root string, grants []string, revision string, in io.Reader, out io.W
 		}
 		fs.roots[grant] = r
 	}
-	extensions.Do(func() {
-		// Do not advertise statvfs or fsync extensions we cannot serve.
-		if err := sftp.SetSFTPExtensions("posix-rename@openssh.com", "hardlink@openssh.com"); err != nil {
-			panic(err)
-		}
-	})
+	if err := configureExtensions(); err != nil {
+		return err
+	}
 	server := sftp.NewRequestServer(stream{in, out}, sftp.Handlers{FileGet: fs, FilePut: fs, FileCmd: fs, FileList: fs}, sftp.WithStartDirectory("/"))
 	defer func() { _ = server.Close() }()
 	err := server.Serve()

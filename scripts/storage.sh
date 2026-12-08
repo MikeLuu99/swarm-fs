@@ -3,12 +3,12 @@
 set -euo pipefail
 
 if [[ $# != 2 ]]; then
-    echo "usage: bash storage.sh {check|format-new|mount} /absolute/path/storage.env" >&2
+    echo "usage: bash storage.sh {check|format-new|mount|verify-mount} /absolute/path/storage.env" >&2
     exit 1
 fi
 action=$1
 case "$action" in
-    check|format-new|mount) ;;
+    check|format-new|mount|verify-mount) ;;
     *) echo "unsupported storage action: $action" >&2; exit 1 ;;
 esac
 if [[ $2 != /* || ! -r $2 ]]; then
@@ -20,8 +20,11 @@ fi
 set -a
 source "$2"
 set +a
+if [[ $action != format-new ]]; then
+    unset ACCESS_KEY SECRET_KEY JUICEFS_VOLUME
+fi
 for name in JUICEFS_BIN META_URL META_PASSWORD R2_ENDPOINT R2_BUCKET \
-    JUICEFS_VOLUME JUICEFS_MOUNTPOINT JUICEFS_CACHE_DIR; do
+    JUICEFS_MOUNTPOINT JUICEFS_CACHE_DIR; do
     if [[ -z ${!name:-} ]]; then
         echo "missing configuration: $name" >&2
         exit 1
@@ -74,8 +77,8 @@ case "$action" in
         echo "Storage configuration and --no-internal support checked; no network connection or volume changes performed."
         ;;
     format-new)
-        if [[ -z ${ACCESS_KEY:-} || -z ${SECRET_KEY:-} ]]; then
-            echo "format-new requires ACCESS_KEY and SECRET_KEY for the R2 bucket" >&2
+        if [[ -z ${ACCESS_KEY:-} || -z ${SECRET_KEY:-} || -z ${JUICEFS_VOLUME:-} ]]; then
+            echo 'format-new requires ACCESS_KEY, SECRET_KEY, and JUICEFS_VOLUME.' >&2
             exit 1
         fi
         # Explicit initialization only. Existing volumes are left unchanged.
@@ -92,5 +95,15 @@ case "$action" in
             --buffer-size "${JUICEFS_BUFFER_SIZE_MB}M" --max-readahead "${JUICEFS_MAX_READAHEAD_MB}M" \
             --prefetch "$JUICEFS_PREFETCH" --writeback=false --open-cache=0 \
             "$META_URL" "$JUICEFS_MOUNTPOINT"
+        ;;
+    verify-mount)
+        if ! mountpoint -q "$JUICEFS_MOUNTPOINT" ||
+            ! timeout 10s jq -e -s '
+                length == 1 and (.[0] | .NoInternal == true and .Format.Storage == "s3" and
+                    ((.Format.Bucket | sub("/+$"; "")) == (env.R2_ENDPOINT + "/" + env.R2_BUCKET)))
+            ' "$JUICEFS_MOUNTPOINT/.config" >/dev/null 2>&1; then
+            echo 'Mounted JuiceFS does not match the configured R2 bucket or --no-internal policy.' >&2
+            exit 1
+        fi
         ;;
 esac

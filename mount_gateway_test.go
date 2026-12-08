@@ -200,7 +200,7 @@ func (f *gatewayFixture) startBoard(t *testing.T) {
 	t.Cleanup(stop)
 }
 
-func (f *gatewayFixture) start(t *testing.T) {
+func (f *gatewayFixture) start(t *testing.T) func() {
 	t.Helper()
 	f.startBoard(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -217,7 +217,12 @@ func (f *gatewayFixture) start(t *testing.T) {
 	go func() {
 		done <- (gateway.Server{ConfigFile: f.configFile, PollInterval: interval}).Serve(ctx, listener)
 	}()
-	t.Cleanup(func() {
+	stopped := false
+	stop := func() {
+		if stopped {
+			return
+		}
+		stopped = true
 		cancel()
 		_ = listener.Close()
 		select {
@@ -228,7 +233,9 @@ func (f *gatewayFixture) start(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Error("gateway failed to stop")
 		}
-	})
+	}
+	t.Cleanup(stop)
+	return stop
 }
 
 func (f *gatewayFixture) dial(login string, signer ssh.Signer) (*ssh.Client, error) {
@@ -359,6 +366,70 @@ func TestGatewayRevocationAndExpiry(t *testing.T) {
 	}
 }
 
+func TestGatewayChannelAdmissionUsesCurrentIdentity(t *testing.T) {
+	for _, change := range []string{"key", "membership"} {
+		t.Run(change, func(t *testing.T) {
+			f := newGatewayFixture(t)
+			f.pollInterval = time.Hour
+			f.start(t)
+			c, err := f.dial("alice+acme", f.alice)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = c.Close() }()
+			// Wait for the gateway's post-authentication snapshot.
+			if _, _, err := c.SendRequest("keepalive@test", true, nil); err != nil {
+				t.Fatal(err)
+			}
+			u := f.config.Users["alice"]
+			if change == "key" {
+				u.PublicKeys = []string{string(ssh.MarshalAuthorizedKey(f.bob.PublicKey()))}
+			} else {
+				delete(u.Projects, "acme")
+			}
+			f.config.Users["alice"] = u
+			f.save(t)
+			if session, err := c.NewSession(); err == nil {
+				_ = session.Close()
+				t.Fatal("gateway admitted a new channel after revocation")
+			}
+		})
+	}
+}
+
+func TestGatewayHostKeyAndConnectionCapApplyOnRestart(t *testing.T) {
+	f := newGatewayFixture(t)
+	stop := f.start(t)
+	first, err := f.dial("alice", f.alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = first.Close() }()
+
+	// Fixtures are disposable. Reuse the second key file as the new host key.
+	f.config.HostKeyFile = filepath.Join(f.dir, "bob_key")
+	f.config.MaxConnections = 1
+	f.save(t)
+	second, err := f.dial("alice", f.alice)
+	if err != nil {
+		t.Fatalf("running gateway should retain its configured pin and capacity: %v", err)
+	}
+	_ = second.Close()
+	stop()
+
+	f.start(t)
+	f.host = f.bob
+	firstAfterRestart, err := f.dial("alice", f.alice)
+	if err != nil {
+		t.Fatalf("restarted gateway did not accept the new host pin: %v", err)
+	}
+	defer func() { _ = firstAfterRestart.Close() }()
+	if c, err := f.dial("alice", f.alice); err == nil {
+		_ = c.Close()
+		t.Fatal("restarted gateway exceeded the new connection cap")
+	}
+}
+
 func TestMountClientLoginPinsHostAndSavesProfile(t *testing.T) {
 	if _, err := exec.LookPath("ssh"); err != nil {
 		t.Skip("OpenSSH client required")
@@ -426,7 +497,8 @@ func TestMountClientBackendSelection(t *testing.T) {
 	}
 	for _, backend := range backends {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		err := mountclient.Mount(ctx, profile, "acme", t.TempDir(), backend, io.Discard, io.Discard)
+		var diagnostics strings.Builder
+		err := mountclient.Mount(ctx, profile, "acme", t.TempDir(), backend, io.Discard, &diagnostics)
 		cancel()
 		if backend == "fskit" {
 			// The fake records arguments and exits without mounting. Managed
@@ -434,8 +506,14 @@ func TestMountClientBackendSelection(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "SSHFS stopped") {
 				t.Fatalf("fake FSKit mount was not rejected: %v", err)
 			}
+			if !strings.Contains(diagnostics.String(), "warning: FSKit") || !strings.Contains(err.Error(), "File System Extensions") {
+				t.Fatalf("missing FSKit guidance: %q, %v", diagnostics.String(), err)
+			}
 		} else if err != nil {
 			t.Fatal(err)
+		}
+		if runtime.GOOS == "darwin" && backend == "" && !strings.Contains(diagnostics.String(), "warning:") {
+			t.Fatalf("missing default macFUSE warning: %q", diagnostics.String())
 		}
 		data, err := os.ReadFile(record)
 		if err != nil {

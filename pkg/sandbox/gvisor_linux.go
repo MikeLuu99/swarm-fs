@@ -37,17 +37,12 @@ func (r GVisorRunner) Run(ctx context.Context, s Spec, stdout, stderr io.Writer)
 	return r.RunWithInput(ctx, s, nil, stdout, stderr)
 }
 
-func (r GVisorRunner) RunWithInput(ctx context.Context, s Spec, stdin io.Reader, stdout, stderr io.Writer) (err error) {
+func (r GVisorRunner) RunWithInput(ctx context.Context, s Spec, stdin io.Reader, stdout, stderr io.Writer) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err := s.validate(true); err != nil {
 		return err
-	}
-	for _, m := range s.Mounts {
-		if err := checkJuiceFSControls(m.Source); err != nil {
-			return err
-		}
 	}
 	if !filepath.IsAbs(r.Executable) {
 		return fmt.Errorf("runsc executable must be an absolute trusted path")
@@ -55,6 +50,16 @@ func (r GVisorRunner) RunWithInput(ctx context.Context, s Spec, stdin io.Reader,
 	if os.Geteuid() != 0 || os.Getegid() != 0 || s.Identity.UID == 0 || s.Identity.GID == 0 {
 		return fmt.Errorf("gVisor requires a root worker and a non-root task UID/GID")
 	}
+	return inMountNamespace(s, r.Executable, r.CgroupParent, func() error { return r.run(ctx, s, stdin, stdout, stderr) })
+}
+
+func (r GVisorRunner) run(ctx context.Context, s Spec, stdin io.Reader, stdout, stderr io.Writer) (err error) {
+	mounts, unstage, err := stageMounts(s.Mounts)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, unstage()) }()
+	s.Mounts = mounts
 	cg, err := newCgroup(r.CgroupParent, s.Limits)
 	if err != nil {
 		return err

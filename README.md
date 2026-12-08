@@ -73,6 +73,9 @@ swarm-fs fs ls acme /
 swarm-fs fs read acme /frontend/README.md
 ```
 
+Use `swarm-fs fs write --body-file ./script.py acme /frontend/script.py` to
+upload a file. Use `--body-file -` to stream standard input.
+
 If your project enables publishing and grants you write access, save a draft
 and publish the first version. For later commits, pass the version your draft
 was based on as `--expect`. A competing commit returns a conflict.

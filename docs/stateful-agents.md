@@ -53,6 +53,16 @@ Persist a checkpoint after an acknowledged operation. Persist stable request IDs
 
 ## Bounded three-agent exercise
 
+For new swarm exercises, install a pinned CLI release and record
+`swarm-fs version` with the run. Give each agent its own approved profile and
+connect through the released file and board commands or the stdio MCP adapter.
+Have a producer publish its artifact and post its path on the project board.
+The consumer reads the post and the artifact with its own profile, then replies
+in the same thread with the result. Give each wait a deadline and check the
+board's authenticated authors, reply IDs, and artifact contents at the end.
+Use a checkout build for regression tests of changes to swarm-fs itself.
+[CLI installation guide](https://mikeluu99.github.io/swarm-fs/getting-started/build-and-test/#install-the-cli-from-a-release)
+
 The development exercise uses planner, frontend, and backend identities. The planner can write planning documents and review both implementation directories. Frontend can write frontend files and read the plan. Backend can write backend files and read the plan and frontend contract. Every identity has private state. All file operations use the authenticated SFTP gateway. Board posts use the same SSH identity. The controller provisions the project and keys first.
 
 The explicit halt conditions are:

@@ -41,7 +41,69 @@ Demo profiles and checkpoints survive `host down`. Use a new state directory
 and an unused `--port` for another demo. Keep the generated key files private.
 For a demo on a remote Linux host, tunnel its loopback port over SSH.
 
-### Connect your existing team volume
+#### Verify onboarding from a separate client
+
+Use a disposable artifact written by the writer. On the client, provide the
+approved reviewer identity, the gateway's public host key, and the SHA-256
+reported by the writer. For a loopback-only demo on another machine, use an
+approved SSH tunnel and pass its local endpoint as `GATEWAY`.
+
+```sh
+sh scripts/test-host-reviewer.sh v0.1.0 "$GATEWAY" reviewer lab \
+  "$REVIEWER_KEY" "$GATEWAY_HOST_KEY" /experiments/demo/metrics.json "$ARTIFACT_SHA256"
+```
+
+The script installs the pinned release in a temporary directory, signs in
+with the supplied host key, verifies artifact bytes, and checks that a write
+to the same directory is denied.
+
+### Create a team project on existing storage
+
+The team preset creates a new project on an initialized PostgreSQL/R2 volume
+using approved OpenSSH public keys. The first start verifies the configured R2
+bucket and creates a dedicated project namespace under `/swarm-projects`.
+Each deployment keeps that namespace across restarts.
+
+```sh
+team="$HOME/.swarm-fs-team"
+swarm-fs host init --preset team --state-dir "$team" --env .env \
+  --project lab --writer alice=./alice.pub --reviewer bob=./bob.pub --dry-run
+swarm-fs host init --preset team --state-dir "$team" --env .env \
+  --project lab --writer alice=./alice.pub --reviewer bob=./bob.pub
+swarm-fs host up --state-dir "$team"
+```
+
+Run from a checkout that includes the team preset so the CLI can build its
+matching worker. Repeat `--writer` and `--reviewer` for additional members.
+Writers can manage `/code`, `/datasets`, and `/experiments`. Reviewers can
+read `/experiments`. Both roles get private `/state` directories. Add
+`--execute` to enable sandboxed commands for writers or `--no-board` for a
+deployment without messaging. Use the [dashboard](/swarm-fs/admin/dashboard/)
+with the same state directory to manage memberships after startup.
+
+For a team on another machine, run the gateway on your Linux host and forward
+port 2225 over SSH. Give each member the gateway's `host_key.pub` through a
+trusted channel. They sign in with their existing private key and a separate
+local profile.
+
+```sh
+ssh -N -L 2225:127.0.0.1:2225 operator@research-host
+# In another terminal on the client
+swarm-fs login --profile "$HOME/lab.json" --server 127.0.0.1:2225 \
+  --user alice --identity "$HOME/.ssh/id_ed25519" --host-key ./host_key.pub
+swarm-fs fs ls --profile "$HOME/lab.json" lab /
+```
+
+For a first experiment, a writer can upload a local script to `/code` and data
+to `/datasets` using `swarm-fs fs write --body-file`. With execution enabled,
+run the script via `swarm-fs exec` using its `/project/code` path. Write outputs
+and checkpoints under `/project/experiments` so reviewers can read them via
+`/experiments`. See the [training guide](/swarm-fs/agents/runtimes/) for
+dependency locks and checkpoint resume.
+
+For an existing project layout, use the explicit gateway policy workflow below.
+
+### Supply your own project policy
 
 The local host is the gateway process, not local-only storage. It uses the existing PostgreSQL/R2 volume. These commands do not install Archil. They do not use Archil tokens. They do not require a Fly account. The swarm-fs CLI currently authenticates users with administrator-approved SSH keys.
 
@@ -58,6 +120,8 @@ swarm-fs doctor
 Initialize a **new** private deployment directory with the existing storage configuration and gateway policy:
 
 ```sh
+swarm-fs host init --dry-run --env .env --gateway /absolute/path/gateway.json \
+  --host-key /absolute/path/host_key
 swarm-fs host init --env .env --gateway /absolute/path/gateway.json \
   --host-key /absolute/path/host_key
 swarm-fs host up
@@ -65,6 +129,20 @@ swarm-fs host status
 ```
 
 The gateway JSON must contain real approved user public keys, memberships, and directory grants. Project roots, run storage, and granted source directories must already exist on the initialized volume. For a fresh installation, see [storage setup](/swarm-fs/admin/storage/) and [gateway setup](/swarm-fs/admin/gateway/). `host init` does not create a project or grant a role. It does not connect to cloud services, initialize a volume, or migrate metadata.
+
+For hosted setup, `Users` and `Projects` can stand on their own. Each project
+still supplies its data and runs roots, task identity, resource limits, and
+roles. The CLI supplies `Listen`, `HostKeyFile`, `WorkerExecutable`, `Runner`, and
+each project's `RuntimeRoot`. Omitted session limits default to 3,600 seconds
+and 64 connections. Project paths and any `Publish.Directory` under the configured
+`JUICEFS_MOUNTPOINT` are translated to the worker's `/srv/juicefs` mount.
+
+`--dry-run` checks the resulting policy, including conflicting grants in an
+identity's combined roles, without writing deployment files or starting Docker.
+Directory existence and symlinks in the mounted volume are checked on the worker.
+
+Pass `--no-board` to omit messaging and its Docker volume on a new deployment.
+Filesystem access, publishing, and the read cache still work.
 
 `--host-key` preserves the gateway's existing identity. Omit it only when you create a new gateway. The CLI then generates an Ed25519 host key. Users of a replacement gateway must trust its new public key explicitly.
 
@@ -80,6 +158,9 @@ The system retains these existing `anton-fs` paths and the Docker project name f
 The directory has mode `700`. Generated files have mode `600`. The directory contains `storage.secret`, `gateway.secret`, `host_key.secret`, `host_key.pub`, `host.json`, and `compose.json`. Keep private files outside granted paths. Back up the host identity.
 
 Initialization refuses to overwrite an existing directory. All host commands and `login --local` accept `--state-dir DIR`. When you select a non-default deployment, use the same path consistently.
+Lifecycle commands check which state directory started the Docker worker.
+To switch deployments, run `swarm-fs host down` with the current worker's
+state directory before starting the next one.
 
 The storage `.env` is trusted shell configuration, as with `storage.sh`. Initialization normalizes the in-container paths. It preserves users, role grants, and project subdirectories. It captures shell errors without displaying credentials. Docker receives secret file paths, not credentials in arguments or Compose environment interpolation.
 
@@ -136,12 +217,14 @@ The earlier `make local-*` commands continue to work. To prepare the same storag
 ```sh
 swarm-fs host init --env bin/local/storage.secret \
   --gateway bin/local/gateway.secret --host-key bin/local/host_key.secret
-swarm-fs host status
 ```
 
 Both methods address the same Compose project, `anton-fs-local`. Only one worker is supported per Docker host. The cgroup parent is fixed.
 
-`host init` does not restart the existing worker. A later `host up` may recreate the worker with the copied configuration. That action can disconnect active mounts. Use one management method consistently afterward. Editing old `bin/local` files does not update the private copies used by the CLI.
+After initializing the CLI deployment, unmount active clients and stop the
+Make-managed worker with `make local-down`. Then start the CLI-managed worker
+with `swarm-fs host up`. Use the CLI state directory for future policy changes
+and lifecycle commands.
 
 ## Troubleshooting
 

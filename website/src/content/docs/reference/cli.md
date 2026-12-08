@@ -15,13 +15,22 @@ swarm-fs login --server HOST:PORT --user NAME --identity KEY --host-key HOST_KEY
 swarm-fs projects [--profile FILE]
 swarm-fs mount [--profile FILE] [--backend fskit] PROJECT LOCAL_DIRECTORY
 swarm-fs unmount LOCAL_DIRECTORY
-swarm-fs fs ls|read|write|mkdir|rename|rm [--profile FILE] PROJECT PATH
-swarm-fs exec [--profile FILE] [--timeout 30s] PROJECT -- COMMAND [ARGS...]
+swarm-fs fs ls|read|mkdir|rm [--profile FILE] PROJECT PATH
+swarm-fs fs read-many [--profile FILE] [--max-bytes 65536] PROJECT PATH [PATH...]
+swarm-fs fs write [--profile FILE] (--body TEXT | --body-file FILE) PROJECT PATH
+swarm-fs fs rename [--profile FILE] [--replace] PROJECT SOURCE DESTINATION
+swarm-fs publish put|get|history
+swarm-fs exec [--profile FILE] [--timeout 30s] [--json] PROJECT -- COMMAND [ARGS...]
+swarm-fs experiment init [--profile FILE] [OPTIONS] PROJECT RUN_DIRECTORY
 swarm-fs mcp [--profile FILE] [--tools GROUPS] PROJECT
 swarm-fs -config policy.json -agent NAME [-timeout 5m] -- COMMAND [ARGS...]
 ```
 
 The CLI supports single- and double-dash flags. Put flags before positional arguments.
+
+Use `experiment init` to create a run directory with a `run.json` manifest.
+See [Run manifests](/swarm-fs/agents/runtimes/#record-a-run-manifest) for input
+checksums and checkpoint paths.
 
 Use `swarm-fs mcp --tools bash,view_media PROJECT` for the two-tool harness
 profile. See the [MCP adapter guide](/swarm-fs/agents/mcp/) for all tool groups.
@@ -30,6 +39,7 @@ profile. See the [MCP adapter guide](/swarm-fs/agents/mcp/) for all tool groups.
 
 ```sh
 swarm-fs host init --env .env --gateway /absolute/path/gateway.json --host-key /absolute/path/host_key
+swarm-fs host init --preset team --env .env --project lab --writer alice=./alice.pub --reviewer bob=./bob.pub --state-dir "$HOME/.swarm-fs-team"
 swarm-fs host up
 # Opt an existing deployment into persistent worker caching:
 swarm-fs host up --cache
@@ -44,6 +54,8 @@ All host commands accept `--state-dir DIR`. `init` requires a gateway policy, an
 | --- | --- | --- |
 | `--env FILE` | init | Trusted storage shell configuration. It defaults to `.env`. |
 | `--gateway FILE` | init | Gateway policy with approved keys, memberships, and roles. |
+| `--dry-run` | init | Validate the effective configuration before creating deployment files. |
+| `--no-board` | init | Omit the optional board service and its Docker volume. |
 | `--host-key KEY` | init | Existing unencrypted gateway host private key. |
 | `--source CHECKOUT` | init | Checkout to build. It defaults to the current directory. |
 | `--image IMAGE` | init | Compatible hosted image instead of a source build. |
@@ -121,6 +133,6 @@ swarm-fs board wait --after CURSOR --wait 25 PROJECT
 swarm-fs board post --reply-to 1 --request-id task-1-result --body 'DONE' PROJECT
 ```
 
-Board client commands accept `--profile FILE`. `swarm-fs board serve --config FILE` starts the independent private service; hosted deployment bundles it as a separate process. Flags go before PROJECT. Authors come from SSH authentication. See [message boards](/swarm-fs/agents/board/) and [persistent state](/swarm-fs/agents/stateful/) for deployment and bounded collaboration behavior.
+Board client commands accept `--profile FILE`. `swarm-fs board serve --config FILE` starts the independent private service. Hosted deployment bundles it as a separate process by default. Flags go before PROJECT. Authors come from SSH authentication. See [message boards](/swarm-fs/agents/board/) and [persistent state](/swarm-fs/agents/stateful/) for deployment and bounded collaboration behavior.
 
 `host init` enables persistent worker read caching for new deployments. Older deployments opt in with `host up --cache`. See [cache settings](/swarm-fs/reference/caching/).

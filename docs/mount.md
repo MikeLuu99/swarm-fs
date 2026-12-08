@@ -76,6 +76,10 @@ Edit the copied configuration:
 | `Users` | Approved public keys and project-to-role memberships |
 | `Projects` | Worker paths, runtime, resource limits, and role grants for each project |
 
+Projects may share ordinary data and a trusted runtime. Configure separate run
+and private state directories for each project. Grants that overlap protected
+directories are rejected at startup and on policy reload.
+
 Replace both example public-key placeholders with developers' actual `.pub`
 contents, or remove unused users. Use ordinary SSH public keys without
 `authorized_keys` options or certificates. `Projects` policies must not contain
@@ -294,11 +298,14 @@ handles host-key pinning. Direct SFTP uses OpenSSH's known-hosts configuration.
 ## Revocation and connection lifecycle
 
 The gateway re-reads the configuration during authentication and every two
-seconds for active connections. If you remove a key, remove project membership,
-or change a user's membership or selected project policy, the gateway disconnects
-affected sessions and cancels their sandbox workers. An unreadable or invalid
-configuration disconnects active clients and rejects new authentication. Replace
-configuration files atomically after you edit a separate copy.
+seconds for active connections. It checks key and membership before opening a
+session channel and checks the grants again before starting the SFTP worker.
+The gateway checks current policy after receiving each complete SFTP request
+and before forwarding it to the worker. A request
+under an obsolete revision closes the connection without reaching the worker.
+Invalid or unreadable policy fails closed. An operation admitted before a change
+can still be in flight when the gateway cancels the worker. Replace configuration
+files atomically after you edit a separate copy.
 
 Every connection expires after `MaxSessionSeconds`. An approved key can establish
 a new connection afterward. This is a bounded session, not an expiring SSH key.
@@ -334,7 +341,9 @@ unmount/mount to enable this behavior; later role changes need no remount on the
 verified Linux backend.
 Connection profile changes, including a new pinned host key or identity file,
 require a new mount. Listener, host key, connection cap, or runner provisioning
-changes require a gateway restart.
+changes require a gateway restart. For host key rotation, distribute the new
+public pin over a trusted channel before restarting and have users sign in with
+that pin. A connection cap change applies to the restarted listener.
 
 Session logs record the developer, project, public-key fingerprint, run directory,
 and execution failures. They are not a per-file audit trail. As with command
@@ -350,7 +359,8 @@ sequenceDiagram
   participant Worker as Sandboxed SFTP worker
   participant Client as Existing SSHFS mount
   Admin->>Gateway: Deliver updated identity or role policy
-  Gateway->>Worker: Cancel old sandbox within polling interval
+  Note over Gateway: Check on the next request or watcher poll
+  Gateway->>Worker: Cancel obsolete sandbox
   Gateway-->>Client: Close old SSH connection
   Client->>Gateway: Reconnect on next operation with same credential
   alt Credential and membership remain approved

@@ -5,6 +5,44 @@ description: Build the CLI and run unit, boundary, and disposable integration te
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
 
+## Install the CLI from a release
+
+Once a stable [GitHub release](https://github.com/MikeLuu99/swarm-fs/releases)
+is published, install on Linux or macOS on amd64 or arm64:
+
+```sh
+curl -fsSL https://github.com/MikeLuu99/swarm-fs/releases/latest/download/install.sh -o install.sh
+sh install.sh
+export PATH="$HOME/.local/bin:$PATH"
+swarm-fs version
+```
+
+The installer selects the matching archive and checks its SHA-256 checksum
+against the release manifest. It keeps the CLI and its dashboard in the same
+versioned bundle under `~/.local/share/swarm-fs/releases`. A symlink in
+`~/.local/bin` selects the active bundle. Keep the bin directory on your shell's
+`PATH` across sessions. Set `SWARM_FS_INSTALL_DIR` and `SWARM_FS_BIN_DIR` to
+absolute paths to customize the layout. Keep the same bin directory setting
+when updating.
+
+```sh
+swarm-fs update --check
+swarm-fs update
+swarm-fs update --version v0.1.0
+```
+
+`update` selects the latest published stable release. Add `--version` to pin or
+return to a specific release. The installer switches the link only after the
+bundle is ready. Profiles and SSH keys are stored separately. New invocations
+use the selected version. To use it for a running mount, unmount and mount again.
+A CLI update does not upgrade the gateway or install FUSE and SSHFS.
+
+Before mounting, use `swarm-fs doctor --mount` on Linux or macOS, or add
+`--backend fskit` for macOS FSKit. The mount command also prints backend-specific
+warnings and errors. See [mount troubleshooting](/swarm-fs/developers/troubleshooting/).
+
+## Build from source
+
 You need **Go 1.26 or newer** to build the CLI. Run all commands from the repository root.
 
 ```sh
@@ -23,9 +61,11 @@ The primary executable is `bin/swarm-fs`. `bin/swarm-file-system`, `bin/anton`, 
 | --- | --- |
 | `make build` | Build `bin/swarm-fs` and its compatibility aliases. |
 | `make test` | Run `go test -race ./...`. |
+| `make verify` | Run bounded Go fuzzing and the RBAC and publish TLA+ models. Requires Java 11 or later. |
 | `make vet` | Run `go vet ./...`. |
 | `make fmt` | Run `go fmt ./...`. |
-| `make lint` | Validate configuration and run the pinned golangci-lint checks. |
+| `make lint` | Run the pinned golangci-lint and anti-slop-go checks. |
+| `make lint-antislop` | Run the anti-slop-go checks used by CI. |
 | `make lint-fmt` | Apply gofmt and goimports formatting. |
 | `make worker-build` | Build the Linux worker image with a pinned JuiceFS binary. |
 | `make worker-check` | Validate the root `.env` inside the Linux worker image. |
@@ -65,12 +105,23 @@ The version is shared with CI through `.golangci-lint-version`; `.golangci.yml`
 configures the standard linters, HTTP/SQL resource checks, gofmt, and goimports.
 Use `make lint-fmt` to fix import and formatting issues, then rerun `make lint`.
 
+The pinned anti-slop-go scan also runs in CI on Linux and macOS. It checks
+unchecked assertions, untyped parameters and maps, and unnecessary interface
+returns in production code and tests. It also checks type erasure, reflection,
+error assertions, unexplained panics in library code, and tests that rewrite
+production state. Use `make lint-antislop-audit` for
+the full diagnostic set, including the optional test formatting rules.
+The first run downloads the standalone analyzer through Go.
+[anti-slop-go rule reference](https://github.com/JacobJNilsson/anti-slop-go/tree/v1.5.0#the-rules)
+
 ## GitHub Actions and releases
 
 [The CI workflow](https://github.com/MikeLuu99/swarm-fs/blob/main/.github/workflows/ci.yml)
 runs on pull requests, pushes to `main`, version tags, and manual dispatch. It checks:
 
 - Lint, race tests, vet, builds, and deployment-script checks on Linux and macOS.
+- Bounded Go fuzzing and both TLA+ models. The verification job requires all
+  three negative controls to report their expected invariant violations.
 - Actual gVisor, cgroup v2, JuiceFS/FUSE, and SSHFS boundaries in a disposable
   privileged Linux container. No storage credentials are supplied.
 - Dashboard Astro/TypeScript checks and Playwright Chromium browser tests.
@@ -81,10 +132,16 @@ ref. Actions are pinned to commit hashes. Ordinary jobs have read-only repositor
 permissions. Successful dashboard and documentation builds are available as
 workflow artifacts for seven days; failure uploads contain only screenshots.
 
-Pushing a version tag such as `v0.1.0` runs the same checks. After they all pass,
-the release job cross-compiles Linux and macOS clients for amd64 and arm64 and
-creates a **draft GitHub Release**. Archives include the CLI, built dashboard,
-license, and a SHA-256 checksum manifest. Review the draft before publishing.
+Pushing a version tag such as `v0.1.0` runs the same checks. Each Linux worker
+bundle also runs a disposable writer/reviewer experiment. The writer resumes
+from a checkpoint after cancellation. After worker recreation, a clean Linux
+client signs in with the reviewer key and a pinned gateway key, reads the
+persisted artifact, and verifies that a write is denied.
+
+After these checks pass, the release job cross-compiles Linux and macOS clients for amd64 and arm64 and
+creates a **draft GitHub Release**. Archives include the versioned CLI, built
+dashboard, license, and installer. The draft also includes the standalone
+installer and SHA-256 checksum manifest. Review the draft before publishing.
 Only this tag-triggered job receives repository write permission; no custom
 GitHub, Neon, R2, or deployment token is required.
 
@@ -96,9 +153,11 @@ bash scripts/package-release.sh v0.1.0
 ```
 
 Packages are written to `bin/releases/v0.1.0/`. Existing output directories are
-refused to avoid replacing a release's assets. Extract the appropriate archive,
-change into its directory, and run `./swarm-fs help`. Native clients
-still require SSHFS/FUSE for mounts. These prototype binaries are unsigned.
+refused to avoid replacing a release's assets. Extract the appropriate archive
+and run its executable with `version`. Run `make test-deploy` to test installation,
+updates, and checksum failures using local release fixtures. Prototype binaries
+are unsigned. Checksums verify the integrity of an archive against the published
+manifest.
 
 The gateway continues to run locally under Docker/OrbStack. Website publishing
 keeps the existing `gh-pages` deployment script described in

@@ -1,0 +1,16 @@
+{
+  "host": "M4, macOS 15.7.2, ARM64 Alpine 6.18.60-0-virt through Apple Virtualization with nested KVM",
+  "outer_cpus": 4,
+  "outer_memory_mib": 3072,
+  "firecracker": "v1.18.0",
+  "firecracker_guest_vcpus": 1,
+  "firecracker_guest_memory_mib": 512,
+  "gvisor": "release-20261123.1",
+  "git_head": "2719422aff9bc53d89dd3263c625e80023692997",
+  "git_working_tree_dirty": true,
+  "storage": "Existing JuiceFS dev volume with Neon PostgreSQL and R2 objects",
+  "cache": "64 MiB per mount with prefetched reads, readahead, writeback and open cache disabled",
+  "network": "NAT in the trusted Linux host, loopback gateway, guest through dedicated vsock bridge",
+  "payload_bytes": 4096,
+  "kernel_image_sha256": "a2cecb9b6fdbd83e87bd43c8040de67300d5b8dde1fc50c34714faa272888f17"
+}

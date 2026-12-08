@@ -3,6 +3,20 @@ title: Revocation and troubleshooting
 description: Connection lifecycle, revocation behavior, filesystem semantics, and common issues.
 ---
 
+## Mount diagnostics
+
+Run `swarm-fs doctor --mount` before connecting. On Linux, the CLI checks for
+`fusermount3` and a `/dev/fuse` device. In a container, the host must expose that
+device. The mount command prints SSHFS errors and returns a failure status when
+it cannot mount.
+
+On macOS, the default backend warns that macFUSE can require approval in
+Privacy & Security and a restart. With `-backend fskit`, the CLI checks the
+SSHFS version and warns about local caching. Reopen files after a permission
+change and check write and close errors. If the FSKit extension is disabled,
+enable macFUSE in System Settings under General → Login Items & Extensions →
+File System Extensions. [macFUSE backends](https://github.com/macfuse/macfuse/wiki/FUSE-Backends)
+
 ## Revocation and connection lifecycle
 
 The gateway re-reads the configuration when it authenticates a user. It re-reads the configuration every two seconds for active connections. Removing a key or project membership disconnects affected sessions and cancels their sandbox workers. Changing a user's membership or selected project policy has the same effect. An unreadable or invalid configuration disconnects active clients and rejects new authentication. After you edit a separate copy, replace the configuration file atomically.

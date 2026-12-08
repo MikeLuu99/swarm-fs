@@ -33,7 +33,7 @@ import (
 
 // Listen creates a controller-only Unix endpoint. A lifetime lock allows safe
 // reclamation of this service's stale socket after a worker/process crash.
-func Listen(socket string) (net.Listener, func(), error) {
+func Listen(socket string) (*net.UnixListener, func(), error) {
 	if err := boardrpc.ValidateSocket(socket); err != nil {
 		return nil, nil, err
 	}
@@ -49,7 +49,8 @@ func Listen(socket string) (net.Listener, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if info.Mode().Perm()&0022 != 0 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || info.Mode().Perm()&0022 != 0 || stat.Uid != uint32(os.Getuid()) {
 		return nil, nil, fmt.Errorf("board socket parent must be controller-owned and not writable by others")
 	}
 	lock, err := os.OpenFile(socket+".lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
@@ -62,7 +63,8 @@ func Listen(socket string) (net.Listener, func(), error) {
 		return nil, nil, fmt.Errorf("board service already owns this socket")
 	}
 	if old, err := os.Lstat(socket); err == nil {
-		if old.Mode()&os.ModeSocket == 0 || old.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) {
+		stat, ok := old.Sys().(*syscall.Stat_t)
+		if !ok || old.Mode()&os.ModeSocket == 0 || stat.Uid != uint32(os.Getuid()) {
 			unlock()
 			return nil, nil, fmt.Errorf("refusing to replace a non-socket or another owner's socket")
 		}
@@ -108,7 +110,8 @@ func Serve(ctx context.Context, configFile, socket string) error {
 }
 
 func (s *Service) Serve(ctx context.Context, listener net.Listener) error {
-	s.socket.Store(listener.Addr().String())
+	socket := listener.Addr().String()
+	s.socket.Store(&socket)
 	server := &http.Server{Handler: s, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 5 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
 	stop := context.AfterFunc(ctx, func() { _ = server.Close() })
 	defer stop()

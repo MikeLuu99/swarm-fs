@@ -285,6 +285,24 @@ func CheckDependencies(ctx context.Context, backend string) error {
 	return nil
 }
 
+// CheckMountHost checks local FUSE prerequisites for the CLI without mounting.
+func CheckMountHost() error {
+	if runtime.GOOS != "linux" {
+		return nil
+	}
+	if _, err := exec.LookPath("fusermount3"); err != nil {
+		return fmt.Errorf("fusermount3 is missing; install FUSE 3 so swarm-fs can unmount cleanly")
+	}
+	info, err := os.Stat("/dev/fuse")
+	if err != nil {
+		return fmt.Errorf("FUSE device /dev/fuse is unavailable; enable FUSE on the host or expose the device to the container: %w", err)
+	}
+	if info.Mode()&os.ModeCharDevice == 0 {
+		return fmt.Errorf("/dev/fuse is not a character device; expose the host FUSE device to the container")
+	}
+	return nil
+}
+
 // Mount stays in the foreground until unmounted or interrupted. Reconnects use
 // fresh gateway authorization; old handles and interrupted I/O are not replayed.
 func Mount(ctx context.Context, p Profile, project, mountpoint, backend string, stdout, stderr io.Writer) error {
@@ -334,7 +352,14 @@ func Mount(ctx context.Context, p Profile, project, mountpoint, backend string, 
 	}
 	defer cleanup()
 	if backend == "fskit" {
-		return mountViews(ctx, p, project, mountpoint, config, stdout, stderr)
+		_, _ = fmt.Fprintln(stderr, "warning: FSKit can retain file data locally. Reopen files after permission changes and check write and close errors.")
+		if err := mountViews(ctx, p, project, mountpoint, config, stdout, stderr); err != nil {
+			return fmt.Errorf("FSKit mount failed. If macFUSE reports a disabled extension, enable it in System Settings → General → Login Items & Extensions → File System Extensions: %w", err)
+		}
+		return nil
+	}
+	if runtime.GOOS == "darwin" {
+		_, _ = fmt.Fprintln(stderr, "warning: the default macFUSE backend may need system software approval in Privacy & Security and a restart.")
 	}
 	cmd := exec.CommandContext(ctx, "sshfs", mountArgs(p, project, config, mountpoint, backend)...)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
@@ -347,7 +372,13 @@ func Mount(ctx context.Context, p Profile, project, mountpoint, backend string, 
 		return nil
 	}
 	cmd.WaitDelay = 3 * time.Second
-	return cmd.Run()
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() == nil {
+			return fmt.Errorf("SSHFS failed to mount %q. Run swarm-fs doctor --mount and check the SSHFS output above: %w", mountpoint, err)
+		}
+		return err
+	}
+	return nil
 }
 
 func Unmount(ctx context.Context, mountpoint string, stderr io.Writer) error {
