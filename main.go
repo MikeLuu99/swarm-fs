@@ -35,6 +35,11 @@ import (
 
 func main() {
 	if err := run(); err != nil && !errors.Is(err, flag.ErrHelp) {
+		var status guestStatus
+		if errors.As(err, &status) {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(status.code)
+		}
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

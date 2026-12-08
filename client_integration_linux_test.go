@@ -222,6 +222,19 @@ func testMountFreeExecution(t *testing.T, f *gatewayFixture) {
 	if err != nil || json.Unmarshal(output, &result) != nil || result.Outcome != "finished" || result.Stdout != "structured\n" || result.ExitCode != 0 {
 		t.Fatalf("CLI exec JSON: %q %v", output, err)
 	}
+	// A guest command's exit status becomes the CLI's own exit status.
+	for _, jsonOutput := range []bool{false, true} {
+		args := []string{"exec"}
+		if jsonOutput {
+			args = append(args, "--json")
+		}
+		command = exec.CommandContext(t.Context(), os.Getenv("ANTONFS_TEST_BINARY"), append(args, "--profile", profile, "acme", "--", "/bin/busybox", "sh", "-c", "exit 7")...)
+		output, err = command.CombinedOutput()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 7 {
+			t.Fatalf("CLI exec exit 7 (json=%t): %q %v", jsonOutput, output, err)
+		}
+	}
 	fileCommand := exec.CommandContext(t.Context(), os.Getenv("ANTONFS_TEST_BINARY"), "fs", "--help")
 	if _, err := fileCommand.Output(); err != nil {
 		t.Fatal(err)
