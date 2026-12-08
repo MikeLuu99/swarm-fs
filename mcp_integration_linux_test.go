@@ -17,12 +17,16 @@
 package main
 
 import (
+	"bytes"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/MikeLuu99/swarm-fs/internal/mcpserver"
 	"github.com/MikeLuu99/swarm-fs/pkg/client"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // Runs only inside the disposable Linux fixture with real SFTP/gVisor workers.
@@ -32,6 +36,46 @@ func testMCPFilesAndExecution(t *testing.T, f *gatewayFixture) {
 	}
 	alice := fixtureClient(t, f, "alice", f.alice)
 	bob := fixtureClient(t, f, "bob", f.bob)
+	t.Run("bash-and-view-media", func(t *testing.T) {
+		if err := os.CopyFS(f.config.Projects["acme"].RuntimeRoot, os.DirFS("/fixture-bash")); err != nil {
+			t.Fatal(err)
+		}
+		var imageBytes bytes.Buffer
+		if err := png.Encode(&imageBytes, image.NewRGBA(image.Rect(0, 0, 2, 3))); err != nil {
+			t.Fatal(err)
+		}
+		const path = "/frontend/mcp-image.png"
+		if err := alice.WriteFile(t.Context(), "/frontend/mcp-source.png", imageBytes.Bytes()); err != nil {
+			t.Fatal(err)
+		}
+		if err := alice.WriteFile(t.Context(), "/state/mcp-image.png", imageBytes.Bytes()); err != nil {
+			t.Fatal(err)
+		}
+		groups := mcpserver.Groups{Bash: true, ViewMedia: true}
+		writer := fixtureMCP(t, alice, groups)
+		session := fixtureMCP(t, bob, groups)
+		run := mcpserver.BashInput{
+			Command: `[[ "$PWD" == /project/frontend ]] && /bin/busybox cp mcp-source.png mcp-image.png && printf '%s' "$PWD"`,
+			Cwd:     "/project/frontend",
+		}
+		if r, failed := mcpCall[client.RunResult](t, writer, "bash", run); failed || r.Result.RunID == "" || r.Result.Stdout != run.Cwd {
+			t.Fatalf("Bash failed to create image artifact: %+v", r)
+		}
+		if r, failed := mcpCall[client.RunResult](t, session, "bash", mcpserver.BashInput{Command: "printf forbidden > frontend/mcp-image.png"}); !failed {
+			t.Fatalf("Bash bypassed read-only access: %+v", r)
+		}
+		result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "view_media", Arguments: mcpserver.PathInput{Path: path}})
+		if err != nil || result.IsError || len(result.Content) != 1 {
+			t.Fatalf("readable image: %+v %v", result, err)
+		}
+		content, ok := result.Content[0].(*mcp.ImageContent)
+		if !ok || content.MIMEType != "image/png" || !bytes.Equal(content.Data, imageBytes.Bytes()) {
+			t.Fatalf("incorrect image attachment: %+v", result.Content)
+		}
+		if r, failed := mcpCall[mcpserver.MediaInfo](t, session, "view_media", mcpserver.PathInput{Path: "/state/mcp-image.png"}); !failed {
+			t.Fatalf("private image shared: %+v", r)
+		}
+	})
 	a := fixtureMCP(t, alice, mcpserver.Groups{Files: true, Exec: true})
 	b := fixtureMCP(t, bob, mcpserver.Groups{Files: true, Exec: true})
 	if r, failed := mcpCall[mcpserver.Changed](t, a, "swarm_fs_write", map[string]any{"path": "/frontend/mcp-artifact", "content": "shared over MCP"}); failed {

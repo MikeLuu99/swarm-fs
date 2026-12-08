@@ -46,7 +46,7 @@ Commands:
   fs       ls|read|write|mkdir|rename|rm  Files without a local mount
   publish  put|get|history  Optional versioned artifacts
   exec     [--profile FILE] PROJECT -- COMMAND [ARGS...]  Remote gVisor execution
-  mcp      [--profile FILE] [--tools files,board,exec] PROJECT  Stdio MCP adapter
+  mcp      [--profile FILE] [--tools GROUPS] PROJECT  Stdio MCP adapter
   serve    -config gateway.json
   login    -server HOST:PORT -user NAME -identity KEY -host-key HOST_KEY.pub
   login    --local --user NAME --identity KEY [--state-dir DIR]

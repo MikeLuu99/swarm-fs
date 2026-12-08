@@ -20,7 +20,7 @@ Configure the harness to launch this command with arguments before the project:
 ```sh
 /absolute/path/swarm-fs mcp \
   --profile /absolute/private/client.json \
-  --tools files,board,exec \
+  --tools bash,view_media \
   acme
 ```
 
@@ -33,36 +33,54 @@ For hosts that use an `mcpServers` JSON configuration:
       "command": "/absolute/path/swarm-fs",
       "args": [
         "mcp", "--profile", "/absolute/private/client.json",
-        "--tools", "files,board,exec", "acme"
+        "--tools", "bash,view_media", "acme"
       ]
     }
   }
 }
 ```
 
-Other hosts use their own configuration syntax; the executable and argument
-array are the same. Encrypted OpenSSH identities must already be unlocked in
+Other hosts use their own configuration syntax. Use the same executable and
+argument array. Encrypted OpenSSH identities must already be unlocked in
 the SSH agent inherited by this process. There is no interactive password prompt.
 Standard output is reserved for MCP JSON-RPC; diagnostics go to standard error.
 The adapter opens no HTTP listener.
 
 The profile, identity and project are fixed at startup. Model-supplied arguments
 cannot choose a server, key, profile, project, role, host directory, runtime, or
-network setting. Each operation authenticates a fresh gateway connection, so the
+network setting. Each tool call authenticates a fresh gateway connection, so the
 same MCP session picks up current permissions on its next call.
 
 ## Select independent tool groups
 
 `--tools` defaults to `files`. Select any comma-separated subset of
-`files,board,exec`; unknown or empty groups are rejected. These switches select
-the advertised catalog, not remote authority. Read/write grants still come from
-the administrator. MCP annotations are hints for the harness, not enforcement.
+`files,board,exec,bash,view_media`. Empty and unknown groups are rejected.
+The gateway enforces the administrator's read, write, and execution grants.
 
 | Group | Tools | Requirements |
 | --- | --- | --- |
 | `files` | `swarm_fs_ls`, `swarm_fs_read`, `swarm_fs_write`, `swarm_fs_mkdir`, `swarm_fs_rename`, `swarm_fs_rm` | Current project membership and filesystem grants |
 | `board` | `swarm_board_channels`, `swarm_board_create_channel`, `swarm_board_read`, `swarm_board_post`, `swarm_board_wait` | Optional independent board service and messaging permissions |
 | `exec` | `swarm_exec` | Administrator-enabled project execution, gVisor and cgroup v2 |
+| `bash` | `bash` | Administrator-enabled execution and a runtime with `/bin/bash` |
+| `view_media` | `view_media` | Read access to the requested PNG or JPEG |
+
+### Two-tool profile for coding agents
+
+Use `--tools bash,view_media` to expose exactly these two tools. Use
+`--tools files` for harnesses with file access and no execution grant.
+
+- `bash` accepts a `command` string, optional `cwd`, and optional
+  `timeout_seconds`. Commands run in the remote project sandbox. The
+  working directory defaults to `/project` and can be a clean absolute
+  guest path under `/project`, `/work`, or `/output`. Save durable
+  artifacts under granted `/project` paths. The result includes stdout,
+  stderr, exit status, and truncation status.
+- `view_media` accepts a clean absolute path in the SFTP view. For instance,
+  pass `/frontend/plot.png` for a Bash artifact at
+  `/project/frontend/plot.png`. The tool returns an MCP image attachment and
+  structured metadata for a PNG or JPEG up to 1 MiB and 4096 pixels per
+  side. It reads through the agent's current file grants.
 
 A board-only adapter does not allocate a filesystem worker. Board failures do
 not change file authority. Enabling the execution tool locally does not enable
@@ -142,8 +160,9 @@ zero selects the gateway default, still bounded by the adapter's deadline.
 ## Results, errors and retries
 
 Schemas are generated from the handlers' Go input/output types. Unknown fields
-are rejected before dispatch. Valid calls return the same JSON as MCP
-`structuredContent` and a text fallback:
+are rejected before dispatch. Tool results include MCP `structuredContent`.
+`view_media` attaches an image on success. Other results include this JSON
+as a text fallback.
 
 ```json
 {"status":"ok","result":{"path":"/frontend/context.md"}}
@@ -172,8 +191,9 @@ tools; other host tools in the harness retain their own access and configuration
 `make test` exercises typed schemas, tool-group separation, bounds, error output,
 cancellation/EOF, a real stdio subprocess, pinned SSH authentication, board
 authorship/replay, and live project membership changes. `make test-linux` adds
-real JuiceFS/SFTP/gVisor role boundaries, file operations, private state, remote
-commands, and cancellation of descendants through MCP, in a disposable worker.
+real JuiceFS/SFTP/gVisor role boundaries in a disposable worker. It checks Bash
+artifact creation, read-only execution, image attachments, private state, and
+cancellation of descendants through MCP.
 
 This is a synchronous tool adapter, not an orchestration service or durable job
 queue. Activity streaming, delegated credentials, additional transports and

@@ -84,9 +84,10 @@ swarm-fs publish get acme /frontend/report.md
 swarm-fs publish history acme /frontend/report.md
 ```
 
-Use `swarm-fs exec` for remote commands if your admin enabled execution.
-Harnesses can connect through `swarm-fs mcp`. Use `swarm-fs board` for messages
-on projects with a board. These commands work without mounting a local volume.
+With execution enabled, connect a harness with
+`swarm-fs mcp --tools bash,view_media acme` or run remote commands with
+`swarm-fs exec`. Use `swarm-fs board` for messages on projects with a board.
+These commands work without mounting a local volume.
 
 For local filesystem access, check your mount dependencies first.
 

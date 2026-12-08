@@ -17,10 +17,14 @@ swarm-fs mount [--profile FILE] [--backend fskit] PROJECT LOCAL_DIRECTORY
 swarm-fs unmount LOCAL_DIRECTORY
 swarm-fs fs ls|read|write|mkdir|rename|rm [--profile FILE] PROJECT PATH
 swarm-fs exec [--profile FILE] [--timeout 30s] PROJECT -- COMMAND [ARGS...]
+swarm-fs mcp [--profile FILE] [--tools GROUPS] PROJECT
 swarm-fs -config policy.json -agent NAME [-timeout 5m] -- COMMAND [ARGS...]
 ```
 
 The CLI supports single- and double-dash flags. Put flags before positional arguments.
+
+Use `swarm-fs mcp --tools bash,view_media PROJECT` for the two-tool harness
+profile. See the [MCP adapter guide](/swarm-fs/agents/mcp/) for all tool groups.
 
 ## Local hosting
 

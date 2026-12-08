@@ -31,9 +31,11 @@ import (
 func mcpCommand(ctx context.Context, args []string) error {
 	if len(args) > 0 && (args[0] == "help" || args[0] == "-h" || args[0] == "--help") {
 		_, err := fmt.Fprintln(os.Stderr, `Mount-free MCP server over stdin/stdout:
-  swarm-fs mcp [--profile FILE] [--tools files,board,exec] PROJECT
+  swarm-fs mcp [--profile FILE] [--tools GROUPS] PROJECT
 
+Groups: files, board, exec, bash, view_media.
 Defaults: --tools files, --timeout 30s, --exec-timeout 5m.
+Use --tools bash,view_media for a two-tool harness.
 One trusted profile and project are fixed at startup. Tool groups select what is
 advertised, never permissions. Board and remote execution are optional; execution
 requires the gateway's gVisor policy and never runs on this computer.
@@ -46,14 +48,14 @@ Standard output is reserved for MCP JSON-RPC. No local mount is required.`)
 	}
 	flags := flag.NewFlagSet("mcp", flag.ContinueOnError)
 	profileFile := flags.String("profile", profile, "existing pinned SSH profile")
-	tools := flags.String("tools", "files", "comma-separated groups: files,board,exec")
+	tools := flags.String("tools", "files", "comma-separated groups: files,board,exec,bash,view_media")
 	timeout := flags.Duration("timeout", 30*time.Second, "maximum file/board tool duration")
 	executionTimeout := flags.Duration("exec-timeout", 5*time.Minute, "maximum remote execution tool duration")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if flags.NArg() != 1 {
-		return fmt.Errorf("usage: swarm-fs mcp [--profile FILE] [--tools files,board,exec] PROJECT")
+		return fmt.Errorf("usage: swarm-fs mcp [--profile FILE] [--tools GROUPS] PROJECT")
 	}
 	groups, err := mcpserver.ParseGroups(*tools)
 	if err != nil {

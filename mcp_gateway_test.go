@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -145,7 +146,7 @@ func TestMCPStdioHelper(t *testing.T) {
 	if profile == "" {
 		t.Skip("stdio subprocess helper")
 	}
-	if err := mcpCommand(context.Background(), []string{"--profile", profile, "--tools", "board", "acme"}); err != nil {
+	if err := mcpCommand(context.Background(), []string{"--profile", profile, "--tools", os.Getenv("SWARMFS_TEST_MCP_TOOLS"), "acme"}); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -165,24 +166,48 @@ func TestMCPCLIStdio(t *testing.T) {
 	if err := os.WriteFile(profile, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	command := exec.Command(os.Args[0], "-test.run=^TestMCPStdioHelper$")
-	command.Env = append(os.Environ(), "SWARMFS_TEST_MCP_PROFILE="+profile)
-	var stderr strings.Builder
-	command.Stderr = &stderr
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	session, err := mcp.NewClient(&mcp.Implementation{Name: "stdio-client", Version: "1"}, nil).Connect(ctx, &mcp.CommandTransport{Command: command}, nil)
-	if err != nil {
-		t.Fatalf("stdio connect: %v %s", err, stderr.String())
-	}
-	listed, err := session.ListTools(ctx, nil)
-	if err != nil || len(listed.Tools) != 5 {
-		t.Fatalf("stdio list: %+v %v", listed, err)
-	}
-	if r, failed := mcpCall[client.BoardResponse](t, session, "swarm_board_channels", map[string]any{}); failed || len(r.Result.Channels) == 0 {
-		t.Fatalf("stdio result: %+v", r)
-	}
-	if err := session.Close(); err != nil {
-		t.Fatalf("stdio close: %v %s", err, stderr.String())
+	for _, groups := range []string{"board", "bash,view_media"} {
+		t.Run(groups, func(t *testing.T) {
+			command := exec.Command(os.Args[0], "-test.run=^TestMCPStdioHelper$")
+			command.Env = append(os.Environ(), "SWARMFS_TEST_MCP_PROFILE="+profile, "SWARMFS_TEST_MCP_TOOLS="+groups)
+			var stderr strings.Builder
+			command.Stderr = &stderr
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			session, err := mcp.NewClient(&mcp.Implementation{Name: "stdio-client", Version: "1"}, nil).Connect(ctx, &mcp.CommandTransport{Command: command}, nil)
+			if err != nil {
+				t.Fatalf("stdio connect: %v %s", err, stderr.String())
+			}
+			t.Cleanup(func() {
+				if err := session.Close(); err != nil {
+					t.Errorf("stdio close: %v %s", err, stderr.String())
+				}
+			})
+			listed, err := session.ListTools(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if groups == "board" {
+				if len(listed.Tools) != 5 {
+					t.Fatalf("stdio board tools: %+v", listed.Tools)
+				}
+				if r, failed := mcpCall[client.BoardResponse](t, session, "swarm_board_channels", map[string]any{}); failed || len(r.Result.Channels) == 0 {
+					t.Fatalf("stdio result: %+v", r)
+				}
+				return
+			}
+
+			var names []string
+			for _, tool := range listed.Tools {
+				names = append(names, tool.Name)
+			}
+			if !slices.Equal(names, []string{"bash", "view_media"}) {
+				t.Fatalf("stdio two-tool catalog: %v", names)
+			}
+			if r, failed := mcpCall[client.RunResult](t, session, "bash", mcpserver.BashInput{Command: "printf unexpected"}); !failed ||
+				r.Error == nil || r.Result.Stdout != "" || r.Result.RunID != "" {
+				t.Fatalf("disabled Bash execution succeeded: %+v", r)
+			}
+		})
 	}
 }

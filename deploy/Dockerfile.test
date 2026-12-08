@@ -5,6 +5,13 @@ RUN bash /tmp/install-gvisor.sh /opt/gvisor
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends bubblewrap busybox-static ca-certificates openssh-client sshfs fuse3 git && rm -rf /var/lib/apt/lists/*
+# Include only Bash and its shared libraries in the MCP guest fixture.
+RUN set -eu; \
+    mkdir -p /fixture-bash/bin; \
+    cp /bin/bash /fixture-bash/bin/bash; \
+    deps="$(ldd /bin/bash)"; \
+    printf '%s\n' "$deps" | awk '{for (i = 1; i <= NF; i++) if ($i ~ /^\//) {print $i; break}}' | \
+      xargs -r cp -L --parents -t /fixture-bash
 COPY --from=gvisor /opt/gvisor/ /usr/local/bin/
 WORKDIR /src
 ENTRYPOINT ["/sandbox.test", "-test.v", "-test.run", "TestSandboxIntegration"]

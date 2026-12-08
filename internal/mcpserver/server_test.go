@@ -17,11 +17,16 @@
 package mcpserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/jpeg"
+	"image/png"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -48,6 +53,7 @@ func (b *recordingBackend) ReadFile(ctx context.Context, p string, n int64) ([]b
 	}
 	return []byte("remote"), nil
 }
+
 func (b *recordingBackend) WriteFile(ctx context.Context, p string, data []byte) error {
 	b.calls.Add(1)
 	if b.write != nil {
@@ -134,7 +140,11 @@ func TestCatalogGroupsAndSchemas(t *testing.T) {
 		groups string
 		count  int
 		prefix string
-	}{{"files", 6, "swarm_fs_"}, {"board", 5, "swarm_board_"}, {"exec", 1, "swarm_exec"}, {"files,board,exec", 12, "swarm_"}} {
+	}{
+		{"files", 6, "swarm_fs_"}, {"board", 5, "swarm_board_"}, {"exec", 1, "swarm_exec"},
+		{"files,board,exec", 12, "swarm_"},
+		{"bash", 1, "bash"}, {"view_media", 1, "view_media"}, {"bash,view_media", 2, ""},
+	} {
 		t.Run(test.groups, func(t *testing.T) {
 			groups, err := ParseGroups(test.groups)
 			if err != nil {
@@ -148,6 +158,9 @@ func TestCatalogGroupsAndSchemas(t *testing.T) {
 			}
 			if len(listed.Tools) != test.count {
 				t.Fatalf("tools: %d", len(listed.Tools))
+			}
+			if test.groups == "bash,view_media" && (listed.Tools[0].Name != "bash" || listed.Tools[1].Name != "view_media") {
+				t.Fatalf("unexpected two-tool catalog: %s, %s", listed.Tools[0].Name, listed.Tools[1].Name)
 			}
 			for _, tool := range listed.Tools {
 				if !strings.HasPrefix(tool.Name, test.prefix) || tool.InputSchema == nil || tool.OutputSchema == nil || tool.Annotations == nil {
@@ -186,7 +199,7 @@ func TestCatalogGroupsAndSchemas(t *testing.T) {
 
 func TestArgumentsCannotSelectAuthorityOrBypassBounds(t *testing.T) {
 	b := new(recordingBackend)
-	s := connect(t, b, Options{Groups: Groups{Files: true, Board: true, Exec: true}})
+	s := connect(t, b, Options{Groups: Groups{Files: true, Board: true, Exec: true, Bash: true, ViewMedia: true}})
 	tests := []struct {
 		name string
 		args map[string]any
@@ -212,6 +225,13 @@ func TestArgumentsCannotSelectAuthorityOrBypassBounds(t *testing.T) {
 		{"swarm_exec", map[string]any{"command": []string{"sh"}}},
 		{"swarm_exec", map[string]any{"command": []string{}}},
 		{"swarm_exec", map[string]any{"command": []string{"/bin/sh"}, "timeout_seconds": 301}},
+		{"bash", map[string]any{"command": "pwd", "role": "admin"}},
+		{"bash", map[string]any{"command": "pwd", "cwd": "/project/../etc"}},
+		{"bash", map[string]any{"command": "pwd", "cwd": "/project-other"}},
+		{"bash", map[string]any{"command": "pwd", "timeout_seconds": 301}},
+		{"bash", map[string]any{"command": " "}},
+		{"view_media", map[string]any{"path": "/frontend/plot.png", "profile": "/host/key"}},
+		{"view_media", map[string]any{"path": "frontend/plot.png"}},
 	}
 	for _, test := range tests {
 		r, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: test.name, Arguments: test.args})
@@ -221,6 +241,105 @@ func TestArgumentsCannotSelectAuthorityOrBypassBounds(t *testing.T) {
 	}
 	if b.calls.Load() != 0 {
 		t.Fatalf("invalid requests reached backend %d times", b.calls.Load())
+	}
+}
+
+func TestBashForwardsScriptAndWorkingDirectory(t *testing.T) {
+	const script = "printf '%s\\n' \"$PWD\"\nexit 3"
+	for _, cwd := range []string{"", "/project/dir with $()"} {
+		expectedDir := cwd
+		if expectedDir == "" {
+			expectedDir = "/project"
+		}
+		b := &recordingBackend{run: func(_ context.Context, request client.RunRequest) (client.RunResult, error) {
+			expected := []string{"/bin/bash", "-c", "cd -- \"$1\" || exit \"$?\"\nshift\n" + script, "bash", expectedDir}
+			if !slices.Equal(request.Command, expected) || request.TimeoutSeconds != 42 {
+				t.Errorf("incorrect execution request: %+v", request)
+			}
+			return client.RunResult{RunID: "run-id", Stdout: expectedDir, Stderr: "failure", ExitCode: 3, Truncated: true},
+				errors.New("sandbox execution failed")
+		}}
+		s := connect(t, b, Options{Groups: Groups{Bash: true}})
+		out, failed := call[client.RunResult](t, s, "bash", BashInput{Command: script, Cwd: cwd, TimeoutSeconds: 42})
+		if !failed || out.Error == nil || out.Error.Code != "remote_error" || !out.Error.OutcomeUnknown ||
+			out.Result.Stdout != expectedDir || out.Result.Stderr != "failure" || out.Result.RunID != "run-id" ||
+			out.Result.ExitCode != 3 || !out.Result.Truncated || b.calls.Load() != 1 {
+			t.Fatalf("Bash result: %+v, calls %d", out, b.calls.Load())
+		}
+	}
+}
+
+func TestViewMediaReturnsImageAndMetadata(t *testing.T) {
+	for _, format := range []string{"png", "jpeg"} {
+		t.Run(format, func(t *testing.T) {
+			img := image.NewRGBA(image.Rect(0, 0, 2, 3))
+			var data bytes.Buffer
+			var err error
+			if format == "png" {
+				err = png.Encode(&data, img)
+			} else {
+				err = jpeg.Encode(&data, img, nil)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			const file = "/frontend/plot"
+			b := &recordingBackend{read: func(_ context.Context, path string, maxBytes int64) ([]byte, error) {
+				if path != file || maxBytes != MaxFileBytes {
+					t.Errorf("incorrect media read: %q %d", path, maxBytes)
+				}
+				return data.Bytes(), nil
+			}}
+			s := connect(t, b, Options{Groups: Groups{ViewMedia: true}})
+			r, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: "view_media", Arguments: PathInput{Path: file}})
+			if err != nil || r.IsError || len(r.Content) != 1 || b.calls.Load() != 1 {
+				t.Fatalf("media response: %+v %v", r, err)
+			}
+			content, ok := r.Content[0].(*mcp.ImageContent)
+			if !ok || content.MIMEType != "image/"+format || !bytes.Equal(content.Data, data.Bytes()) {
+				t.Fatalf("incorrect image attachment: %+v", r.Content)
+			}
+			raw, err := json.Marshal(r.StructuredContent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var output Output[MediaInfo]
+			expected := MediaInfo{Path: file, MIMEType: content.MIMEType, Bytes: data.Len(), Width: 2, Height: 3}
+			if err := json.Unmarshal(raw, &output); err != nil || output.Status != "ok" ||
+				output.Result.Path != expected.Path || output.Result.MIMEType != expected.MIMEType ||
+				output.Result.Bytes != expected.Bytes || output.Result.Width != expected.Width || output.Result.Height != expected.Height {
+				t.Fatalf("incorrect image metadata: %s %v", raw, err)
+			}
+		})
+	}
+}
+
+func TestViewMediaRejectsInvalidOrDeniedImages(t *testing.T) {
+	var wide bytes.Buffer
+	if err := png.Encode(&wide, image.NewRGBA(image.Rect(0, 0, maxMediaDimension+1, 1))); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name string
+		data []byte
+		err  error
+		code string
+	}{
+		{name: "permission", err: os.ErrPermission, code: "permission_denied"},
+		{name: "non-image", data: []byte("<svg/>"), code: "invalid_argument"},
+		{name: "bytes", data: make([]byte, MaxFileBytes+1), code: "invalid_argument"},
+		{name: "dimensions", data: wide.Bytes(), code: "invalid_argument"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			b := &recordingBackend{read: func(context.Context, string, int64) ([]byte, error) {
+				return test.data, test.err
+			}}
+			s := connect(t, b, Options{Groups: Groups{ViewMedia: true}})
+			out, failed := call[MediaInfo](t, s, "view_media", PathInput{Path: "/frontend/plot.png"})
+			if !failed || out.Error == nil || out.Error.Code != test.code || out.Error.OutcomeUnknown || b.calls.Load() != 1 {
+				t.Fatalf("media error: %+v, calls %d", out, b.calls.Load())
+			}
+		})
 	}
 }
 
