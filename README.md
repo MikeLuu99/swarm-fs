@@ -131,6 +131,7 @@ Open **http://127.0.0.1:8787** and use the access code printed in your terminal.
 | [Mount-free clients](https://mikeluu99.github.io/swarm-fs/agents/client/) | File CLI, Go SDK, and optional remote execution |
 | [Versioned artifact publishing](docs/publish.md) | Publish drafts with conflict checks and attributed history |
 | [MCP harnesses](website/src/content/docs/agents/mcp.md) | Connect agents without a local mount |
+| [swarm-fs agent skill](.agents/skills/swarm-fs/SKILL.md) | Use an approved profile to work, resume, and hand off artifacts |
 | [CPU runtimes and training](docs/runtimes.md) | Dependencies, datasets, and model checkpoints |
 | [Design principles](docs/design.md) | Composable RBAC, shared context, and harness independence |
 | [Stateful agents](docs/stateful-agents.md) | Private state, checkpoints, and restart behavior |
