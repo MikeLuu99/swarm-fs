@@ -18,7 +18,8 @@ RUN go mod download
 COPY *.go ./
 COPY pkg ./pkg
 COPY internal ./internal
-RUN CGO_ENABLED=0 go build -buildvcs=false -trimpath -o /out/anton-fs .
+ARG SWARM_FS_VERSION=dev
+RUN CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags "-X main.releaseVersion=$SWARM_FS_VERSION" -o /out/anton-fs .
 
 FROM debian:bookworm-slim AS gvisor
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl bzip2 && rm -rf /var/lib/apt/lists/*
@@ -51,6 +52,7 @@ COPY --from=cpu-runtime / /srv/agent-runtime/
 RUN apt-get update && apt-get install -y --no-install-recommends jq && \
     rm -rf /var/lib/apt/lists/*
 COPY deploy/fly/entrypoint.sh /opt/anton-fs/entrypoint.sh
+COPY examples/ml-cpu/train.py examples/ml-cpu/make-data.py /opt/anton-fs/demo/
 ENTRYPOINT ["bash", "/opt/anton-fs/entrypoint.sh"]
 CMD ["serve"]
 

@@ -30,9 +30,17 @@ for controller in cpu memory pids; do
 done
 
 cgroup_parent=$cgroup_root/anton-fs-tasks
+demo_id=${ANTONFS_DEMO_ID:-}
+if [[ -n $demo_id ]]; then
+    if [[ ! $demo_id =~ ^[0-9a-f]{32}$ ]]; then
+        echo 'Invalid demo deployment identity.' >&2
+        exit 1
+    fi
+    cgroup_parent+=-$demo_id
+fi
 probe=/run/anton-fs-preflight
 probe_mounted=0
-cloud_mounted=0
+volume_mounted=0
 mount_pid=
 gateway_pid=
 board_pid=
@@ -46,7 +54,7 @@ cleanup() {
         kill -TERM "$board_pid" 2>/dev/null || true
         wait "$board_pid" 2>/dev/null || true
     fi
-    if [[ $cloud_mounted == 1 ]]; then timeout 15s juicefs umount /srv/juicefs || true; fi
+    if [[ $volume_mounted == 1 ]]; then timeout 15s juicefs umount /srv/juicefs || true; fi
     if [[ -n $mount_pid ]]; then
         kill -TERM "$mount_pid" 2>/dev/null || true
         wait "$mount_pid" 2>/dev/null || true
@@ -121,10 +129,12 @@ done
 if [[ ! -s $gateway_config ]]; then echo 'Missing gateway policy file.' >&2; exit 1; fi
 # Only this fixed mountpoint is supervised below. The file is trusted shell
 # configuration, as with scripts/storage.sh; do not accept it from task code.
-(
-    source /run/anton-fs/storage.env
-    [[ $JUICEFS_BIN == /usr/local/bin/juicefs && $JUICEFS_MOUNTPOINT == /srv/juicefs ]]
-) || { echo 'Hosted storage must use /usr/local/bin/juicefs and /srv/juicefs.' >&2; exit 1; }
+if [[ -z $demo_id ]]; then
+    (
+        source /run/anton-fs/storage.env
+        [[ $JUICEFS_BIN == /usr/local/bin/juicefs && $JUICEFS_MOUNTPOINT == /srv/juicefs ]]
+    ) || { echo 'Hosted storage must use /usr/local/bin/juicefs and /srv/juicefs.' >&2; exit 1; }
+fi
 # Create empty mount targets for administrator-approved grants in the prepared
 # runtime. Guest processes see its read-only root and only their scoped mounts.
 targets=$(jq -r '[(.Projects[].Roles[]?[]? | .Target), (.Projects[] | select(.StateRoot != null and .StateRoot != "") | "/project/state")] | unique | .[]' "$gateway_config")
@@ -139,18 +149,58 @@ if mountpoint -q /srv/juicefs; then
     echo 'Refusing to replace an existing mount at /srv/juicefs.' >&2
     exit 1
 fi
-# Full mode mounts the EXISTING PostgreSQL/R2 volume. It never initializes one.
-bash /opt/anton-fs/storage.sh mount /run/anton-fs/storage.env > /run/anton-fs/juicefs.log 2>&1 &
+# Format only a fresh database in the dedicated demo volume. Cloud deployments
+# always use the existing configured filesystem.
+if [[ -n $demo_id ]]; then
+    demo_storage=/var/lib/swarm-demo
+    if ! mountpoint -q "$demo_storage"; then
+        echo 'Demo requires its dedicated Docker volume.' >&2
+        exit 1
+    fi
+    demo_meta=sqlite3://$demo_storage/meta.db
+    if [[ ! -e $demo_storage/meta.db ]]; then
+        juicefs --no-agent format --no-update --storage file --bucket "$demo_storage/objects" \
+            "$demo_meta" "swarm-demo-$demo_id" > /run/anton-fs/demo-format.log 2>&1
+    fi
+    mkdir -p /srv/juicefs /var/cache/anton-fs
+    juicefs --no-agent mount --no-internal --backup-meta 0 \
+        --cache-dir /var/cache/anton-fs --cache-size 128M --writeback=false --open-cache=0 \
+        "$demo_meta" /srv/juicefs > /run/anton-fs/juicefs.log 2>&1 &
+else
+    bash /opt/anton-fs/storage.sh mount /run/anton-fs/storage.env > /run/anton-fs/juicefs.log 2>&1 &
+fi
 mount_pid=$!
 for ((attempt=0; attempt<240; attempt++)); do
-    if mountpoint -q /srv/juicefs; then cloud_mounted=1; break; fi
+    if mountpoint -q /srv/juicefs; then volume_mounted=1; break; fi
     if ! kill -0 "$mount_pid" 2>/dev/null; then
-        echo 'Cloud mount failed. Inspect the private /run/anton-fs/juicefs.log.' >&2
+        echo 'JuiceFS mount failed. Inspect the private /run/anton-fs/juicefs.log.' >&2
         exit 1
     fi
     sleep 0.5
 done
-if [[ $cloud_mounted != 1 ]]; then echo 'Cloud mount readiness timed out.' >&2; exit 1; fi
+if [[ $volume_mounted != 1 ]]; then echo 'JuiceFS mount readiness timed out.' >&2; exit 1; fi
+if [[ -n $demo_id ]]; then
+    if ! timeout 10s jq -e -s --arg id "swarm-demo-$demo_id" --arg bucket "$demo_storage/objects" '
+        length == 1 and (.[0] | .NoInternal == true and .Format.Name == $id and
+            .Format.Storage == "file" and (.Format.Bucket | sub("/+$"; "")) == $bucket)
+    ' /srv/juicefs/.config >/dev/null; then
+        echo 'Demo volume does not match this deployment.' >&2
+        exit 1
+    fi
+    lab=/srv/juicefs/lab
+    # The gVisor task identity maps to host UID/GID 0 on the gofer.
+    install -d -m 0755 "$lab/code" "$lab/datasets" "$lab/experiments" /srv/juicefs/task-runs
+    if [[ ! -e $lab/code/train.py ]]; then
+        install -m 0444 /opt/anton-fs/demo/train.py "$lab/code/train.py"
+    fi
+    if [[ ! -e $lab/datasets/train.csv ]]; then
+        seed=$(mktemp -d "$lab/datasets/.seed.XXXXXX")
+        /srv/agent-runtime/usr/local/bin/python /opt/anton-fs/demo/make-data.py "$seed/train.csv"
+        chmod 0444 "$seed/train.csv"
+        mv -- "$seed/train.csv" "$lab/datasets/train.csv"
+        rmdir -- "$seed"
+    fi
+fi
 # Messaging is an optional independent process. Its exit does not stop the
 # filesystem gateway or JuiceFS mount; only required processes are supervised below.
 if jq -e '.BoardEnabled != false and .Board != null' "$gateway_config" >/dev/null; then

@@ -40,7 +40,7 @@ func dashboardCommand(ctx context.Context, args []string) error {
 	f := flag.NewFlagSet("dashboard", flag.ContinueOnError)
 	dir := f.String("state-dir", defaultDir, "local deployment configuration directory")
 	listen := f.String("listen", "127.0.0.1:8787", "loopback-only dashboard address")
-	assets := f.String("assets", "dashboard/dist", "built Astro dashboard assets")
+	assets := f.String("assets", dashboardAssets(), "built Astro dashboard assets")
 	config := f.String("config", "", "optional standalone gateway policy file (no Docker delivery)")
 	if err := f.Parse(args); err != nil {
 		return err

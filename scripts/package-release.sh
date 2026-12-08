@@ -28,9 +28,10 @@ for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
     stage="$package_temp/$package"
     mkdir -p "$stage/dashboard"
     CGO_ENABLED=0 GOOS="$target_os" GOARCH="$target_arch" \
-        go build -mod=readonly -buildvcs=false -trimpath -ldflags '-s -w' \
+        go build -mod=readonly -buildvcs=false -trimpath -ldflags "-s -w -X main.releaseVersion=$version" \
         -o "$stage/swarm-fs" .
     cp LICENSE "$stage/LICENSE"
+    cp scripts/install.sh "$stage/install.sh"
     cp -R dashboard/dist "$stage/dashboard/dist"
     tar -czf "$output/$package.tar.gz" -C "$package_temp" "$package"
 done
@@ -42,4 +43,5 @@ done
         shasum -a 256 ./*.tar.gz
     fi
 ) > "$output/SHA256SUMS"
+cp scripts/install.sh "$output/install.sh"
 echo "Release packages: $output"

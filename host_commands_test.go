@@ -732,3 +732,59 @@ func TestFailedCacheOptInPreservesStartup(t *testing.T) {
 		})
 	}
 }
+
+func TestLocalHostDemoPreset(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "demo")
+	opts := localhost.Options{Demo: true, DryRun: true, Dir: dir, Image: "swarm-fs-demo:test", Port: 2224}
+	if err := localhost.Init(t.Context(), opts); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("demo dry run created state: %v", err)
+	}
+	opts.DryRun = false
+	if err := localhost.Init(t.Context(), opts); err != nil {
+		t.Fatal(err)
+	}
+	host, err := localhost.Load(dir)
+	if err != nil || !host.Demo || host.BoardNamespace == "" {
+		t.Fatalf("missing demo identity: %+v %v", host, err)
+	}
+	cfg, err := gateway.ReadConfig(filepath.Join(dir, "gateway.secret"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer, err := mountclient.Load(filepath.Join(dir, "writer.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewer, err := mountclient.Load(filepath.Join(dir, "reviewer.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if writer.User != "writer" || reviewer.User != "reviewer" || writer.Server != "127.0.0.1:2224" ||
+		reviewer.Server != writer.Server || reviewer.HostKey != writer.HostKey || reviewer.IdentityFile == writer.IdentityFile ||
+		cfg.Users["writer"].PublicKeys[0] == cfg.Users["reviewer"].PublicKeys[0] {
+		t.Fatal("demo profiles must use separate identities pinned to the same gateway")
+	}
+	for _, key := range []string{writer.IdentityFile, reviewer.IdentityFile} {
+		info, err := os.Stat(key)
+		if err != nil || info.Mode().Perm() != 0600 {
+			t.Fatalf("demo client key is missing or not private: %v", err)
+		}
+	}
+	grants := cfg.Projects["lab"].Roles
+	if cfg.Execution == nil || len(grants["writer"]) != 3 || !grants["writer"][2].Writable ||
+		len(grants["reviewer"]) != 1 || grants["reviewer"][0].Writable || grants["reviewer"][0].Target != "/project/experiments" {
+		t.Fatalf("incorrect demo execution policy or role grants: %+v", grants)
+	}
+	compose, err := os.ReadFile(filepath.Join(dir, "compose.json"))
+	if err != nil || !bytes.Contains(compose, []byte("swarm-fs-demo-"+host.BoardNamespace)) ||
+		!bytes.Contains(compose, []byte("/var/lib/swarm-demo")) || bytes.Contains(compose, []byte("swarm-board-")) {
+		t.Fatalf("demo lacks separate storage or starts the optional board: %v", err)
+	}
+	if err := localhost.Init(t.Context(), opts); err == nil {
+		t.Fatal("demo initialization replaced existing state")
+	}
+}

@@ -41,7 +41,7 @@ func main() {
 }
 
 func run() error {
-	if len(os.Args) == 1 || !strings.HasPrefix(os.Args[1], "-") || os.Args[1] == "-h" || os.Args[1] == "--help" {
+	if len(os.Args) == 1 || !strings.HasPrefix(os.Args[1], "-") || os.Args[1] == "-h" || os.Args[1] == "--help" || os.Args[1] == "--version" {
 		return runCommand(os.Args[1:])
 	}
 	config := flag.String("config", "", "trusted controller JSON configuration")

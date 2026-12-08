@@ -103,6 +103,10 @@ pass `--backend fskit` to `doctor --mount` and `mount` to select FSKit. [Mount s
 
 ## Host locally
 
+Try a self-contained workspace using `swarm-fs host init --preset demo --state-dir "$HOME/.swarm-fs-demo"`
+and `swarm-fs host up --state-dir "$HOME/.swarm-fs-demo"`. The demo comes with
+synthetic training data and distinct writer and reviewer profiles.
+
 Follow the [local hosting guide](https://mikeluu99.github.io/swarm-fs/admin/local-docker/)
 to configure storage and approve identities with `swarm-fs host init`, then
 start the Docker or OrbStack gateway with `swarm-fs host up`. Launch the admin

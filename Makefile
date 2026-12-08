@@ -65,10 +65,13 @@ test-neon-r2: worker-build
 test-deploy:
 	python3 scripts/test-prepare-fly.py
 	python3 scripts/test-worker-scripts.py
+	python3 scripts/test-release-install.py
+	sh -n scripts/install.sh
 	bash -n scripts/test-linux.sh
 	bash -n deploy/fly/entrypoint.sh
 	bash -n scripts/test-neon-r2.sh
 	bash -n scripts/test-ml-cpu.sh
+	bash -n scripts/test-host-demo.sh
 	bash -n deploy/runtime/setup.sh
 
 # Storage settings are mounted as private files, never Compose interpolation.

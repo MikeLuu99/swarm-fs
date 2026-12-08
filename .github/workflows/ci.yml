@@ -156,10 +156,51 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  worker-bundle:
+    name: Worker bundle (Linux ${{ matrix.arch }})
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [lint, go, linux-boundaries]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build and verify the matching worker
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ github.ref_name }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          [[ $RELEASE_VERSION =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]
+          image="swarm-fs-worker:$RELEASE_VERSION"
+          docker build --target hosted --build-arg RUNTIME_REQUIREMENTS=examples/ml-cpu/requirements.lock \
+            -f deploy/Dockerfile.worker --build-arg SWARM_FS_VERSION="$RELEASE_VERSION" -t "$image" .
+          go build -ldflags "-X main.releaseVersion=$RELEASE_VERSION" -o /tmp/swarm-fs .
+          bash scripts/test-host-demo.sh /tmp/swarm-fs "$image"
+          mkdir worker-bundles
+          docker save "$image" | gzip -n > "worker-bundles/swarm-fs_worker_${RELEASE_VERSION}_linux_${ARCH}.tar.gz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: worker-linux-${{ matrix.arch }}
+          path: worker-bundles/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
   release:
     name: Draft release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [lint, go, linux-boundaries, dashboard, docs]
+    needs: [lint, go, linux-boundaries, dashboard, docs, worker-bundle]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -180,6 +221,18 @@ jobs:
         env:
           RELEASE_VERSION: ${{ github.ref_name }}
         run: bash scripts/package-release.sh "$RELEASE_VERSION"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: worker-linux-*
+          merge-multiple: true
+          path: worker-bundles
+      - name: Add verified worker bundles
+        env:
+          RELEASE_VERSION: ${{ github.ref_name }}
+        run: |
+          mv worker-bundles/*.tar.gz "bin/releases/$RELEASE_VERSION/"
+          cd "bin/releases/$RELEASE_VERSION"
+          sha256sum ./*.tar.gz > SHA256SUMS
       - name: Create draft release for review
         env:
           GH_TOKEN: ${{ github.token }}
@@ -187,4 +240,5 @@ jobs:
         run: |
           gh release create "$RELEASE_VERSION" --verify-tag --draft --generate-notes \
             bin/releases/"$RELEASE_VERSION"/*.tar.gz \
-            bin/releases/"$RELEASE_VERSION"/SHA256SUMS
+            bin/releases/"$RELEASE_VERSION"/SHA256SUMS \
+            bin/releases/"$RELEASE_VERSION"/install.sh

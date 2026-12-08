@@ -38,6 +38,8 @@ func runCommand(args []string) error {
 		_, _ = fmt.Fprintln(os.Stdout, `swarm-fs — RBAC filesystem built on JuiceFS (swarm-file-system, anton, and anton-fs are compatible aliases)
 
 Commands:
+  version                          Print the CLI version
+  update   [--check | --version TAG] Update a release installation
   host     init|up|down|status|logs  Host locally with Docker / OrbStack
   doctor   [--mount [--backend fskit]]
   dashboard [--state-dir DIR] [--listen 127.0.0.1:8787]
@@ -61,6 +63,13 @@ Mounts require SSHFS and the platform's FUSE support. Login uses an
 administrator-approved SSH key and a host public key supplied by the admin.`)
 		return nil
 	}
+	if args[0] == "version" || args[0] == "--version" {
+		if len(args) != 1 {
+			return fmt.Errorf("usage: swarm-fs version")
+		}
+		_, err := fmt.Fprintln(os.Stdout, releaseVersion)
+		return err
+	}
 	if args[0] == "sftp-worker" {
 		f := flag.NewFlagSet("sftp-worker", flag.ContinueOnError)
 		revision := f.String("view-revision", "", "trusted gateway policy revision")
@@ -74,6 +83,9 @@ administrator-approved SSH key and a host public key supplied by the admin.`)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if args[0] == "update" {
+		return updateCommand(ctx, args[1:])
+	}
 	if args[0] == "host" {
 		return hostCommand(ctx, args[1:])
 	}

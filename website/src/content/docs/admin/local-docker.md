@@ -9,6 +9,40 @@ OrbStack must be running. macFUSE is not required to host the worker or use SFTP
 
 ## CLI quick start
 
+### Try a training workspace
+
+The demo uses a dedicated Docker volume with SQLite metadata and local file
+objects. It creates a `lab` project with synthetic data and generates separate
+writer and reviewer SSH profiles. The gateway binds to loopback on port 2224 by
+default. Docker or OrbStack and a source checkout are sufficient to build it.
+
+```sh
+demo="$HOME/.swarm-fs-demo"
+swarm-fs host init --preset demo --state-dir "$demo"
+swarm-fs host up --state-dir "$demo"
+swarm-fs fs ls --profile "$demo/writer.json" lab /
+swarm-fs exec --profile "$demo/writer.json" lab -- /usr/local/bin/python \
+  /project/code/train.py --data /project/datasets/train.csv \
+  --output /project/experiments/demo --epochs 20
+swarm-fs exec --profile "$demo/writer.json" lab -- /usr/local/bin/python \
+  /project/code/train.py --data /project/datasets/train.csv \
+  --output /project/experiments/demo --resume --epochs 20
+swarm-fs fs read --profile "$demo/reviewer.json" lab /experiments/demo/metrics.json
+swarm-fs host down --state-dir "$demo"
+```
+
+Run the commands from the checkout, or pass `--source /path/to/checkout` to
+`host init`. With a numbered release, download the matching Linux worker archive
+for your Docker host architecture, verify it using the release's `SHA256SUMS`,
+and load it with `docker load -i ARCHIVE.tar.gz`. The demo picks the image
+`swarm-fs-worker:<release-tag>`. Use `--image` to select your own compatible
+hosted image with NumPy.
+Demo profiles and checkpoints survive `host down`. Use a new state directory
+and an unused `--port` for another demo. Keep the generated key files private.
+For a demo on a remote Linux host, tunnel its loopback port over SSH.
+
+### Connect your existing team volume
+
 The local host is the gateway process, not local-only storage. It uses the existing PostgreSQL/R2 volume. These commands do not install Archil. They do not use Archil tokens. They do not require a Fly account. The swarm-fs CLI currently authenticates users with administrator-approved SSH keys.
 
 Build `bin/swarm-fs` and the compatible `bin/swarm-file-system`, `bin/anton`, and `bin/anton-fs` aliases from the checkout:
