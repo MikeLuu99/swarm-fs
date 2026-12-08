@@ -156,9 +156,15 @@ handles and already-read bytes cannot be retracted instantly.
 
 A command finishes before the RPC returns. Output is collected as text, bounded to
 1 MiB for each of stdout and stderr, and marked `Truncated` if necessary. Save
-large or binary artifacts in a granted directory. Nonzero execution returns an
-error and the result's output/status when available; the CLI exits with status 1
-for failure. Setup failures use generic RPC errors; captured stderr can include
+large or binary artifacts in a granted directory. When the command ran and
+exited with a nonzero status, the result keeps its output and the CLI exits with
+that same status, like a local command. Other failures return an error and make
+the CLI exit with status 1: a transport failure, rejected admission,
+cancellation, or a sandbox that could not run the command. The SDK and MCP
+tools report a nonzero guest exit as a failed execution with code
+`execution_failed`; read `ExitCode` in the result to tell it from a sandbox
+failure, which has no exit code. Setup failures use generic RPC
+errors; captured stderr can include
 runtime diagnostics. The trusted worker logs setup details and run directories.
 `RunID` identifies the
 retained run directory for administrator inspection.

@@ -34,6 +34,13 @@ import (
 	"github.com/pkg/sftp"
 )
 
+// guestStatus is the exit status of a guest command that ran and exited nonzero.
+type guestStatus struct{ code int }
+
+func (s guestStatus) Error() string {
+	return fmt.Sprintf("remote command exited with status %d", s.code)
+}
+
 func clientCommand(ctx context.Context, args []string, stdout io.Writer) (err error) {
 	execution := args[0] == "exec"
 	if len(args) < 2 || args[1] == "help" || args[1] == "--help" || args[1] == "-h" {
@@ -48,6 +55,7 @@ Put flags before PROJECT. File commands support --timeout (default 30s).
 Use --body-file - to stream standard input.
 exec uses server limits unless --timeout is set; it requires explicit project
 execution permission and gVisor. Commands run remotely, with networking disabled.
+exec exits with the remote command's status, or 1 when it could not run.
 Use board commands for messages. Native executions are never retried automatically.`)
 		return nil
 	}
@@ -131,6 +139,13 @@ Use board commands for messages. Native executions are never retried automatical
 	}
 	if execution {
 		result, err = remote.Run(ctx, client.RunRequest{Command: command, TimeoutSeconds: int(math.Ceil(timeout.Seconds()))})
+		// A guest command that exited reports that status, like a local command.
+		// The gateway reports a nonzero exit as execution_failed with the code.
+		// Transport, admission, cancellation, and sandbox failures exit with 1.
+		var runErr *client.RunError
+		if known := err == nil || (errors.As(err, &runErr) && runErr.Code == "execution_failed"); known && result.ExitCode > 0 && result.ExitCode <= 255 {
+			err = guestStatus{result.ExitCode}
+		}
 		if jsonRun {
 			return err
 		}
