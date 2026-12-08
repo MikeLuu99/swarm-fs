@@ -44,6 +44,7 @@ type Server struct {
 	PollInterval time.Duration
 	Log          *log.Logger
 	executions   *executionSlots
+	runs         *runDirs
 }
 
 func (s Server) readConfig() (*Config, error) {
@@ -92,6 +93,9 @@ func (s Server) Serve(ctx context.Context, listener net.Listener) error {
 		s.Log = log.New(io.Discard, "", 0)
 	}
 	s.executions = &executionSlots{}
+	s.runs = &runDirs{}
+	// Remove expired run directories now and on every later interval.
+	go s.expireRunsLoop(ctx)
 	stop := context.AfterFunc(ctx, func() { _ = listener.Close() })
 	defer stop()
 	slots := make(chan struct{}, cfg.MaxConnections)
@@ -352,12 +356,12 @@ func (s Server) session(ctx context.Context, cancel context.CancelFunc, a access
 					seen[grant] = true
 				}
 			}
-			spec, dir, err := a.policy.Prepare(a.user, unique)
+			spec, err := a.policy.PrepareWorker(a.user, unique)
 			if err != nil {
 				if err := req.Reply(false, nil); err != nil {
 					return
 				}
-				s.Log.Printf("mount setup failed user=%s project=%s run=%s: %v", a.user, a.project, dir, err)
+				s.Log.Printf("mount setup failed user=%s project=%s: %v", a.user, a.project, err)
 				return
 			}
 			if _, err := s.sessionConfig(a, key); err != nil || ctx.Err() != nil {
@@ -367,13 +371,13 @@ func (s Server) session(ctx context.Context, cancel context.CancelFunc, a access
 			if err := req.Reply(true, nil); err != nil {
 				return
 			}
-			s.Log.Printf("mount session user=%s project=%s run=%s", a.user, a.project, dir)
+			s.Log.Printf("mount session user=%s project=%s", a.user, a.project)
 			input := &sftpInput{
 				source: ch,
 				check:  s.sftpPolicyCheck(ctx, a, key),
 				reject: cancel,
 			}
-			err = cfg.Runner.RunWithInput(ctx, spec, input, ch, ch.Stderr())
+			err = cfg.Runner.RunWorker(ctx, spec, input, ch, ch.Stderr())
 			if err != nil {
 				s.Log.Printf("mount session failed user=%s project=%s: %v", a.user, a.project, err)
 				_, _ = io.WriteString(ch.Stderr(), "swarm-fs: mount session ended; contact the administrator if unexpected\n")

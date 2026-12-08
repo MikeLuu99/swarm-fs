@@ -47,11 +47,13 @@ wait
 
 Each invocation prints its run directory on stderr and keeps it for review. The controller retains run directories, including failed runs. The launcher returns a nonzero status for setup, execution, cancellation, or cleanup errors. The launcher streams task stdout and stderr to the caller.
 
+The launcher does not expire run directories. A gateway that serves the same `RunsRoot` with `RunRetentionSeconds` removes every `run-*` directory older than that age, so keep launcher runs shorter than the retention or give the launcher its own `RunsRoot`.
+
 ## Operator responsibilities
 
 The local task launcher is an operator tool, not an authentication service. In a service, derive the agent identity from authenticated controller state. Do not let tasks select `-agent`, edit policy, invoke the host launcher, or submit their own `Spec`.
 
-File tools and MCP subprocesses should run through the same `Runner`. Direct file operations in the trusted service need separate authorization. The [mount gateway](/swarm-fs/admin/gateway/) authenticates SSH users and runs its SFTP worker through `RunWithInput`. `RunWithInput` connects an explicit protocol stream to stdin. Ordinary command runs still receive no stdin.
+File tools and MCP subprocesses should run through the same `Runner`. Direct file operations in the trusted service need separate authorization. The [mount gateway](/swarm-fs/admin/gateway/) authenticates SSH users and runs its SFTP worker through `RunWorker`. `RunWorker` connects an explicit protocol stream to stdin and provides no `/work` and `/output` run directories. Ordinary command runs still receive no stdin.
 
 ## What is planned
 

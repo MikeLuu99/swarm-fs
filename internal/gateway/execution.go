@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
@@ -111,6 +112,8 @@ func (s Server) execute(ctx context.Context, a access, key ssh.PublicKey, ch ssh
 	spec, dir, err := a.policy.Prepare(a.user, request.Command)
 	if dir != "" {
 		result.RunID = filepath.Base(dir)
+		s.runs.add(dir)
+		defer s.runs.remove(dir)
 	}
 	if err != nil {
 		s.Log.Printf("execution preparation failed user=%s project=%s run=%s: %v", a.user, a.project, dir, err)
@@ -127,6 +130,13 @@ func (s Server) execute(ctx context.Context, a access, key ssh.PublicKey, ch ssh
 		result.Code, result.Error = "cancelled", "execution cancelled before startup"
 		return
 	}
+	var cancelQuota context.CancelCauseFunc
+	if cfg.Execution.MaxRunBytes > 0 {
+		// The disk limit is measured by the gateway, outside the sandbox.
+		runCtx, cancelQuota = context.WithCancelCause(runCtx)
+		defer cancelQuota(nil)
+		go s.watchRunDisk(runCtx, cancelQuota, dir, cfg.Execution.MaxRunBytes)
+	}
 	var stdout, stderr outputBuffer
 	s.Log.Printf("execution started user=%s project=%s run=%s", a.user, a.project, dir)
 	err = cfg.Runner.Run(runCtx, spec, &stdout, &stderr)
@@ -142,10 +152,89 @@ func (s Server) execute(ctx context.Context, a access, key ssh.PublicKey, ch ssh
 		if errors.As(err, &exit) {
 			result.ExitCode = exit.ExitCode()
 		}
-		if runCtx.Err() != nil {
+		if errors.Is(context.Cause(runCtx), errRunQuota) {
+			result.Code, result.Error = "disk_limit_exceeded", "execution passed its disk limit and was stopped"
+		} else if runCtx.Err() != nil {
 			result.Code, result.Error = "cancelled", "execution cancelled or deadline expired"
 		}
 		s.Log.Printf("execution ended user=%s project=%s run=%s: %v", a.user, a.project, dir, err)
+	}
+}
+
+var errRunQuota = errors.New("run directory passed the execution disk limit")
+
+// runDiskInterval is how often a running execution's /work and /output are
+// measured. A fast writer can pass the limit for up to one interval.
+const runDiskInterval = time.Second
+
+// watchRunDisk stops an execution once its run directory exceeds limit. An
+// unreadable run directory cannot be measured and also stops the execution.
+func (s Server) watchRunDisk(ctx context.Context, cancel context.CancelCauseFunc, dir string, limit int64) {
+	for {
+		used, err := runDiskUsage(ctx, dir, limit)
+		if ctx.Err() != nil {
+			return // The execution ended during the measurement.
+		}
+		if err != nil || used > limit {
+			s.Log.Printf("execution stopped by disk limit run=%s used=%d limit=%d: %v", dir, used, limit, err)
+			cancel(errRunQuota)
+			return
+		}
+		timer := time.NewTimer(runDiskInterval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+// runDiskUsage sums regular file sizes below a run directory without
+// following symlinks. It returns once the usage is known to exceed limit.
+func runDiskUsage(ctx context.Context, dir string, limit int64) (int64, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = root.Close() }()
+	return diskUsage(ctx, root, ".", 0, limit)
+}
+
+func diskUsage(ctx context.Context, root *os.Root, name string, used int64, limit int64) (int64, error) {
+	folder, err := root.Open(name)
+	if err != nil {
+		return used, err
+	}
+	defer func() { _ = folder.Close() }()
+	for {
+		if err := ctx.Err(); err != nil {
+			return used, err
+		}
+		// Read in chunks so a large directory cannot grow gateway memory.
+		entries, readErr := folder.ReadDir(256)
+		for _, entry := range entries {
+			info, err := entry.Info()
+			if err != nil {
+				return used, err
+			}
+			if info.Mode().IsRegular() {
+				used += info.Size()
+			} else if info.IsDir() {
+				if used, err = diskUsage(ctx, root, filepath.Join(name, entry.Name()), used, limit); err != nil {
+					return used, err
+				}
+			}
+			if used > limit {
+				return used, nil
+			}
+		}
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) {
+				return used, nil
+			}
+			return used, readErr
+		}
 	}
 }
 

@@ -114,7 +114,8 @@ can add this top-level setting to a gateway configuration:
   "Projects": ["acme"],
   "Roles": {"acme": ["trainer"]},
   "MaxSeconds": 300,
-  "MaxConcurrent": 2
+  "MaxConcurrent": 2,
+  "MaxRunBytes": 1073741824
 }
 ```
 
@@ -160,11 +161,36 @@ large or binary artifacts in a granted directory. Nonzero execution returns an
 error and the result's output/status when available; the CLI exits with status 1
 for failure. Setup failures use generic RPC errors; captured stderr can include
 runtime diagnostics. The trusted worker logs setup details and run directories.
-`RunID` identifies the
-retained run directory for administrator inspection.
+`RunID` identifies the retained run directory for administrator inspection.
+
+### Run retention and disk limit
+
+A native run writes its scratch `/work` and `/output` to a private `run-*`
+directory under the project's `RunsRoot`. Agents never see this directory.
+Finished, failed, cancelled, and stopped runs keep everything they wrote, so an
+administrator can inspect a run on the worker. File sessions (`fs`, mounts, and
+the file tools) create no run directory.
+
+- `RunRetentionSeconds` sets how long a finished run directory survives. The
+  gateway removes `run-*` directories older than this age at startup and once a
+  minute. It never removes a run that is still in use or any other entry in
+  `RunsRoot`. Without this setting, run directories remain until an administrator
+  removes them. The setting must exceed `MaxSessionSeconds`, so an expired
+  directory always belongs to a finished run.
+- `Execution.MaxRunBytes` limits the size of the files in one run's `/work` and
+  `/output`. The gateway measures the run directory once a second outside the
+  sandbox and stops an execution that passes the limit. The result reports
+  `disk_limit_exceeded` with outcome `unknown`, because the command may already
+  have changed granted project files. A fast writer can pass the limit for up to
+  one measurement interval, and an unreadable run directory also stops the
+  execution. Symlinks are not followed or counted. Writes to granted project and
+  state directories are not part of this limit.
+
+Removed run data may remain in the JuiceFS trash until the volume's own trash
+settings expire it.
 
 Use `exec --json` for machine-readable execution results. `code` distinguishes
-`busy`, `execution_disabled`, `permission_denied`, and other errors. `outcome`
+`busy`, `execution_disabled`, `permission_denied`, `disk_limit_exceeded`, and other errors. `outcome`
 reports `not_started` when local validation, dispatch, or gateway admission
 fails before execution. For example, a missing profile emits `profile_error`
 and a failed SSH connection emits `dispatch_failed`. `finished` indicates

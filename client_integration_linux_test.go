@@ -126,6 +126,10 @@ func testMountFreeBatchReads(t *testing.T, f *gatewayFixture, backend string) {
 		metrics.SeparateReadsMS = append(metrics.SeparateReadsMS, separate)
 		metrics.SharedSessionMS = append(metrics.SharedSessionMS, shared)
 	}
+	// Every sample opened file sessions. None may leave a run directory.
+	if runs, err := os.ReadDir(f.config.Projects["acme"].RunsRoot); err != nil || len(runs) != 0 {
+		t.Fatalf("file sessions allocated run directories: %v %v", runs, err)
+	}
 	data, err = json.MarshalIndent(metrics, "", "  ")
 	if err != nil {
 		t.Fatal(err)
@@ -334,4 +338,30 @@ func testMountFreeExecution(t *testing.T, f *gatewayFixture) {
 	}
 	f.config.Runner.Executable = original
 	f.save(t)
+}
+
+func testMountFreeDiskLimit(t *testing.T, f *gatewayFixture) {
+	f.config.Execution = &gateway.ExecutionConfig{Projects: []string{"acme"}, MaxConcurrent: 1, MaxSeconds: 10, MaxRunBytes: 8192}
+	f.save(t)
+	defer func() {
+		f.config.Execution = nil
+		f.save(t)
+	}()
+	alice := fixtureClient(t, f, "alice", f.alice)
+	run := func(script string) (client.RunResult, error) {
+		return alice.Run(t.Context(), client.RunRequest{Command: []string{"/bin/busybox", "sh", "-c", script}, TimeoutSeconds: 10})
+	}
+	result, err := run(`dd if=/dev/zero of=/output/big bs=1024 count=64 2>/dev/null; /bin/busybox sleep 5`)
+	if err == nil || result.Code != "disk_limit_exceeded" || result.Outcome != protocol.RunUnknown || result.RunID == "" {
+		t.Fatalf("oversized execution: %+v %v", result, err)
+	}
+	// The stopped run keeps its directory and what it wrote for inspection.
+	data, err := os.ReadFile(filepath.Join(f.config.Projects["acme"].RunsRoot, result.RunID, "output", "big"))
+	if err != nil || len(data) != 65536 {
+		t.Fatalf("stopped run was not retained: %d bytes %v", len(data), err)
+	}
+	result, err = run(`dd if=/dev/zero of=/work/small bs=1024 count=4 2>/dev/null; printf 'within limit'`)
+	if err != nil || result.Code != "" || result.Stdout != "within limit" {
+		t.Fatalf("execution within the limit: %+v %v", result, err)
+	}
 }
