@@ -28,13 +28,17 @@ import (
 func TestExecutionConfiguration(t *testing.T) {
 	base := Config{Listen: "127.0.0.1:2222", HostKeyFile: "/host", WorkerExecutable: "/worker", MaxConnections: 4, MaxSessionSeconds: 60,
 		Runner: sandbox.RunnerConfig{Type: "gvisor", Executable: "/runsc", CgroupParent: "/sys/fs/cgroup"}, Projects: map[string]sandbox.Policy{"acme": {}}}
-	for _, mode := range []string{"valid", "disk limit", "bubblewrap", "lifetime", "concurrency", "missing project", "duplicate", "negative disk limit"} {
+	for _, mode := range []string{"valid", "disk limit", "project concurrency", "bubblewrap", "lifetime", "concurrency", "project concurrency above global", "missing project", "duplicate", "negative disk limit"} {
 		t.Run(mode, func(t *testing.T) {
 			cfg := base
 			cfg.Execution = &ExecutionConfig{Projects: []string{"acme"}, MaxSeconds: 30, MaxConcurrent: 2}
 			switch mode {
 			case "disk limit":
 				cfg.Execution.MaxRunBytes = 1 << 30
+			case "project concurrency":
+				cfg.Execution.MaxConcurrentPerProject = 1
+			case "project concurrency above global":
+				cfg.Execution.MaxConcurrentPerProject = 3
 			case "negative disk limit":
 				cfg.Execution.MaxRunBytes = -1
 			case "bubblewrap":
@@ -53,7 +57,7 @@ func TestExecutionConfiguration(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err = DecodeConfig(data)
-			if (err == nil) != (mode == "valid" || mode == "disk limit") {
+			if (err == nil) != (mode == "valid" || mode == "disk limit" || mode == "project concurrency") {
 				t.Fatalf("validation: %v", err)
 			}
 		})
@@ -72,12 +76,50 @@ func TestExecutionOutputAndSlots(t *testing.T) {
 		t.Fatal("truncation blocks output")
 	}
 	var slots executionSlots
-	if !slots.acquire(1) || slots.acquire(1) {
-		t.Fatal("capacity not enforced")
+	// Two projects share a global cap of two, with at most one execution each.
+	if !slots.acquire("acme", 2, 1) || slots.acquire("acme", 2, 1) {
+		t.Fatal("per-project capacity not enforced")
 	}
-	slots.release()
-	if !slots.acquire(1) {
-		t.Fatal("capacity not released")
+	if !slots.acquire("other", 2, 1) || slots.acquire("third", 2, 1) {
+		t.Fatal("global capacity not enforced")
 	}
-	slots.release()
+	slots.release("acme")
+	if !slots.acquire("acme", 2, 1) || slots.acquire("third", 2, 1) {
+		t.Fatal("released capacity did not return to its own project")
+	}
+	// Without a per-project cap, one project may use the whole global cap.
+	slots.release("acme")
+	slots.release("other")
+	for range 2 {
+		if !slots.acquire("acme", 2, 0) {
+			t.Fatal("global capacity not released")
+		}
+	}
+	if slots.acquire("acme", 2, 0) {
+		t.Fatal("execution exceeded the global cap")
+	}
+}
+
+func TestIdentityConnectionSlots(t *testing.T) {
+	var slots identitySlots
+	for range 2 {
+		if !slots.acquire("alice", 0) {
+			t.Fatal("an unlimited identity was refused")
+		}
+	}
+	slots.release("alice")
+	slots.release("alice")
+	// Counting is symmetric, so unlimited connections never go negative.
+	if !slots.acquire("alice", 1) || slots.acquire("alice", 1) || !slots.acquire("bob", 1) || !slots.acquire("bob", 0) {
+		t.Fatal("identity connection limit not enforced")
+	}
+	slots.release("alice")
+	slots.release("alice")
+	slots.release("bob")
+	slots.release("bob")
+	slots.Lock()
+	defer slots.Unlock()
+	if len(slots.active) != 0 {
+		t.Fatalf("released identities remain counted: %v", slots.active)
+	}
 }

@@ -580,8 +580,65 @@ func TestFileSessionsDoNotAllocateRunDirectories(t *testing.T) {
 	}
 }
 
+// One identity cannot hold every connection, and the limit leaves room for
+// other identities.
+func TestPerIdentityConnectionLimit(t *testing.T) {
+	f := newGatewayFixture(t)
+	f.config.MaxConnections = 3
+	f.config.MaxConnectionsPerIdentity = 1
+	f.save(t)
+	f.start(t)
+	first, err := f.dial("alice+acme", f.alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = first.Close() }()
+	// The gateway can count a connection only after authentication, so an
+	// over-limit connection completes its handshake and is then closed.
+	second, err := f.dial("alice", f.alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- second.Wait() }()
+	select {
+	case err := <-closed:
+		t.Logf("over-limit connection ended: %v", err)
+	case <-time.After(5 * time.Second):
+		_ = second.Close()
+		t.Fatal("identity kept a second connection over its limit")
+	}
+	if session, err := first.NewSession(); err != nil {
+		t.Fatalf("refusing a second connection disturbed the first: %v", err)
+	} else {
+		_ = session.Close()
+	}
+	other, err := f.dial("bob+acme", f.bob)
+	if err != nil {
+		t.Fatalf("another identity was crowded out: %v", err)
+	}
+	_ = other.Close()
+	_ = first.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		next, err := f.dial("alice+acme", f.alice)
+		if err == nil {
+			session, err := next.NewSession()
+			_ = next.Close()
+			if err == nil {
+				_ = session.Close()
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("closed connection kept the identity over its limit: %v", err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 func TestGatewayConfigurationRejectsInvalidAccess(t *testing.T) {
-	for _, change := range []string{"unknown role", "unknown project", "empty keys", "key options", "client-selected agents", "unbounded session", "unbounded connections", "unknown runner", "relative runner", "retention within session", "negative retention"} {
+	for _, change := range []string{"unknown role", "unknown project", "empty keys", "key options", "client-selected agents", "unbounded session", "unbounded connections", "unknown runner", "relative runner", "retention within session", "negative retention", "identity limit above connections"} {
 		t.Run(change, func(t *testing.T) {
 			f := newGatewayFixture(t)
 			u := f.config.Users["alice"]
@@ -610,6 +667,8 @@ func TestGatewayConfigurationRejectsInvalidAccess(t *testing.T) {
 				f.config.RunRetentionSeconds = f.config.MaxSessionSeconds
 			case "negative retention":
 				f.config.RunRetentionSeconds = -1
+			case "identity limit above connections":
+				f.config.MaxConnectionsPerIdentity = f.config.MaxConnections + 1
 			}
 			f.config.Users["alice"] = u
 			f.save(t)

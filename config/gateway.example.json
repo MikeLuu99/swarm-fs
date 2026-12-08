@@ -4,6 +4,7 @@
   "WorkerExecutable": "/usr/local/bin/anton-fs",
   "MaxSessionSeconds": 3600,
   "MaxConnections": 64,
+  "MaxConnectionsPerIdentity": 8,
   "RunRetentionSeconds": 604800,
   "Runner": {
     "Type": "gvisor",

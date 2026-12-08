@@ -44,6 +44,7 @@ type Server struct {
 	PollInterval time.Duration
 	Log          *log.Logger
 	executions   *executionSlots
+	identities   *identitySlots
 	runs         *runDirs
 }
 
@@ -93,6 +94,7 @@ func (s Server) Serve(ctx context.Context, listener net.Listener) error {
 		s.Log = log.New(io.Discard, "", 0)
 	}
 	s.executions = &executionSlots{}
+	s.identities = &identitySlots{}
 	s.runs = &runDirs{}
 	// Remove expired run directories now and on every later interval.
 	go s.expireRunsLoop(ctx)
@@ -162,6 +164,15 @@ func (s Server) connection(parent context.Context, raw net.Conn, signer ssh.Sign
 	if err != nil {
 		return
 	}
+	// Unauthenticated handshakes use only the gateway-wide cap. A limit per
+	// identity keeps one user from holding every connection.
+	if !s.identities.acquire(a.user, cfg.MaxConnectionsPerIdentity) {
+		// The SSH library has no server-side disconnect message; the log
+		// explains a closure that the client sees right after authentication.
+		s.Log.Printf("connection refused user=%s: identity connection limit", a.user)
+		return
+	}
+	defer s.identities.release(a.user)
 	ctx, cancel := context.WithTimeout(parent, time.Duration(cfg.MaxSessionSeconds)*time.Second)
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })

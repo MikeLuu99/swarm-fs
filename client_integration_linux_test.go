@@ -365,3 +365,59 @@ func testMountFreeDiskLimit(t *testing.T, f *gatewayFixture) {
 		t.Fatalf("execution within the limit: %+v %v", result, err)
 	}
 }
+
+func testMountFreeProjectExecutionLimit(t *testing.T, f *gatewayFixture) {
+	f.config.Execution = &gateway.ExecutionConfig{Projects: []string{"acme"}, MaxConcurrent: 2, MaxConcurrentPerProject: 1, MaxSeconds: 10}
+	f.save(t)
+	defer func() {
+		f.config.Execution = nil
+		f.save(t)
+	}()
+	alice := fixtureClient(t, f, "alice", f.alice)
+	bob := fixtureClient(t, f, "bob", f.bob)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := alice.Run(ctx, client.RunRequest{Command: []string{"/bin/busybox", "sh", "-c", "printf started > /project/frontend/limit-running; /bin/busybox sleep 30"}})
+		done <- err
+	}()
+	marker := filepath.Join(f.config.Projects["acme"].Root, "frontend", "limit-running")
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(marker); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("first execution did not start")
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("first execution stopped early: %v", err)
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	// Global capacity remains, but this project already runs one execution.
+	result, err := bob.Run(t.Context(), client.RunRequest{Command: []string{"/bin/busybox", "true"}})
+	if err == nil || result.Code != "busy" || result.Outcome != protocol.RunNotStarted {
+		t.Fatalf("second execution in the project: %+v %v", result, err)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("first execution did not stop after cancellation")
+	}
+	// The project's capacity returns once the first execution has ended.
+	deadline = time.Now().Add(10 * time.Second)
+	for {
+		result, err = bob.Run(t.Context(), client.RunRequest{Command: []string{"/bin/busybox", "true"}})
+		if err == nil {
+			return
+		}
+		if result.Code != "busy" || time.Now().After(deadline) {
+			t.Fatalf("execution after the first ended: %+v %v", result, err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}

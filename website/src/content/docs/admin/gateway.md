@@ -34,6 +34,7 @@ Keep the private host key readable only by the service account. Distribute its `
 | `WorkerExecutable` | Executable **inside the sandbox runtime**, normally `/usr/local/bin/anton-fs` |
 | `MaxSessionSeconds` | Maximum connection lifetime, from 1 to 86400 seconds |
 | `MaxConnections` | Maximum concurrent SSH connections, including handshakes |
+| `MaxConnectionsPerIdentity` | Optional cap on connections per user; omit to apply only `MaxConnections` |
 | `RunRetentionSeconds` | Optional. Removes finished native run directories older than this age; must exceed `MaxSessionSeconds`. Omit to retain every run. |
 | `Runner` | Runner type, trusted executable, and delegated cgroup parent |
 | `Users` | Approved public keys and project-to-role memberships |
@@ -70,7 +71,7 @@ Changes to execution permission or limits also cancel affected native runs.
 An unreadable or invalid configuration disconnects active clients and rejects
 new authentication. After editing a separate copy, replace the file atomically.
 
-Every connection expires after `MaxSessionSeconds`. Changes to the listener, host key, connection cap, or runner provisioning require a gateway restart. For host key rotation, distribute the new public pin over a trusted channel before restarting. Users then sign in with the new pin and recreate any existing mounts.
+Every connection expires after `MaxSessionSeconds`. Changes to the listener, host key, connection cap, or runner provisioning require a gateway restart. `MaxConnectionsPerIdentity` is read when each connection authenticates, so a change applies to new connections without a restart. For host key rotation, distribute the new public pin over a trusted channel before restarting. Users then sign in with the new pin and recreate any existing mounts.
 
 The CLI reconnects automatically on the same local mount after a policy change
 or session expiry. Every reconnect reauthenticates the same SSH identity against

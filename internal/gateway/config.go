@@ -48,6 +48,9 @@ type Config struct {
 	WorkerExecutable  string
 	MaxSessionSeconds int
 	MaxConnections    int
+	// MaxConnectionsPerIdentity also caps authenticated connections per user.
+	// Zero applies only the global MaxConnections.
+	MaxConnectionsPerIdentity int `json:",omitempty"`
 	// RunRetentionSeconds removes finished native run directories once they
 	// are older than this many seconds. Zero retains every run.
 	RunRetentionSeconds int `json:",omitempty"`
@@ -68,7 +71,10 @@ type ExecutionConfig struct {
 	Projects      []string
 	MaxSeconds    int
 	MaxConcurrent int
-	Roles         map[string][]string `json:",omitempty"`
+	// MaxConcurrentPerProject also caps executions per project. Zero applies
+	// only the global MaxConcurrent.
+	MaxConcurrentPerProject int                 `json:",omitempty"`
+	Roles                   map[string][]string `json:",omitempty"`
 	// MaxRunBytes stops an execution whose /work and /output exceed this many
 	// bytes. Zero applies no disk limit.
 	MaxRunBytes int64 `json:",omitempty"`
@@ -139,12 +145,18 @@ func (cfg *Config) Validate() error {
 	if cfg.RunRetentionSeconds < 0 || cfg.RunRetentionSeconds > 0 && cfg.RunRetentionSeconds <= cfg.MaxSessionSeconds {
 		return fmt.Errorf("run retention must exceed the session lifetime; use 0 to retain every run")
 	}
+	if cfg.MaxConnectionsPerIdentity < 0 || cfg.MaxConnectionsPerIdentity > cfg.MaxConnections {
+		return fmt.Errorf("connections per identity must not exceed MaxConnections")
+	}
 	if e := cfg.Execution; e != nil {
 		if cfg.Runner.Type != "gvisor" || e.MaxSeconds < 1 || e.MaxSeconds > cfg.MaxSessionSeconds || e.MaxConcurrent < 1 || e.MaxConcurrent > cfg.MaxConnections || len(e.Projects) == 0 {
 			return fmt.Errorf("execution requires gvisor, a session-bounded duration, concurrency within the connection limit, and explicit projects")
 		}
 		if e.MaxRunBytes < 0 {
 			return fmt.Errorf("execution disk limit cannot be negative")
+		}
+		if e.MaxConcurrentPerProject < 0 || e.MaxConcurrentPerProject > e.MaxConcurrent {
+			return fmt.Errorf("execution concurrency per project must not exceed MaxConcurrent")
 		}
 		seen := map[string]bool{}
 		for _, project := range e.Projects {
@@ -323,7 +335,7 @@ func (c *Config) authorize(login string, key ssh.PublicKey) (access, error) {
 	return a, nil
 }
 
-type executionPolicy struct{ maxSeconds, maxConcurrent int }
+type executionPolicy struct{ maxSeconds, maxConcurrent, perProject int }
 
 func (c *Config) executionFor(a access) executionPolicy {
 	e := c.Execution
@@ -334,5 +346,5 @@ func (c *Config) executionFor(a access) executionPolicy {
 		!slices.ContainsFunc(a.policy.Agents[a.user], func(role string) bool { return slices.Contains(roles, role) }) {
 		return executionPolicy{}
 	}
-	return executionPolicy{maxSeconds: e.MaxSeconds, maxConcurrent: e.MaxConcurrent}
+	return executionPolicy{maxSeconds: e.MaxSeconds, maxConcurrent: e.MaxConcurrent, perProject: e.MaxConcurrentPerProject}
 }
