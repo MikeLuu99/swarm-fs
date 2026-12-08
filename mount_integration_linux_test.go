@@ -129,6 +129,7 @@ func testMountGatewayIntegration(t *testing.T, backend string) {
 	}
 	if backend == "gvisor" {
 		t.Run("mount-free-execution", func(t *testing.T) { testMountFreeExecution(t, f) })
+		t.Run("execution-disk-limit", func(t *testing.T) { testMountFreeDiskLimit(t, f) })
 	}
 	connect := func(user string, key ssh.Signer) (*ssh.Client, *sftp.Client) {
 		t.Helper()

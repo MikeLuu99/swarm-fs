@@ -25,9 +25,9 @@ import (
 )
 
 func (r GVisorRunner) Run(ctx context.Context, s Spec, stdout, stderr io.Writer) error {
-	return r.RunWithInput(ctx, s, nil, stdout, stderr)
+	return fmt.Errorf("gVisor requires a privileged Linux worker with delegated cgroup v2")
 }
 
-func (GVisorRunner) RunWithInput(context.Context, Spec, io.Reader, io.Writer, io.Writer) error {
+func (GVisorRunner) RunWorker(context.Context, Spec, io.Reader, io.Writer, io.Writer) error {
 	return fmt.Errorf("gVisor requires a privileged Linux worker with delegated cgroup v2")
 }
