@@ -749,6 +749,13 @@ func normalizeGateway(cfg *gateway.Config, sourceMount string) error {
 			return fmt.Errorf("publish storage must be a private subdirectory of the volume")
 		}
 	}
+	if cfg.Trace != nil {
+		relative, ok := strings.CutPrefix(cfg.Trace.Directory, sourceMount+"/")
+		if !ok {
+			return fmt.Errorf("trace storage must be a private subdirectory of JUICEFS_MOUNTPOINT")
+		}
+		cfg.Trace.Directory = "/srv/juicefs/" + relative
+	}
 	cfg.BoardServiceSocket = "" // Use the hosted worker's private default socket.
 	cfg.Listen = "0.0.0.0:2222"
 	cfg.HostKeyFile = "/run/anton-fs/host_key"

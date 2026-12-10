@@ -18,6 +18,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -49,7 +50,7 @@ func clientCommand(ctx context.Context, args []string, stdout io.Writer) (err er
   swarm-fs fs read-many [--profile FILE] [--max-bytes 65536] PROJECT PATH [PATH...]
   swarm-fs fs write [--profile FILE] (--body TEXT | --body-file FILE) PROJECT PATH
   swarm-fs fs rename [--profile FILE] [--replace] PROJECT PATH DESTINATION
-  swarm-fs exec [--profile FILE] [--timeout 1m] [--json] PROJECT -- /bin/sh -c 'COMMAND'
+  swarm-fs exec [--profile FILE] [--timeout 1m] [--json] [--trace RUN] PROJECT -- /bin/sh -c 'COMMAND'
 
 Put flags before PROJECT. File commands support --timeout (default 30s).
 Use --body-file - to stream standard input.
@@ -77,6 +78,7 @@ Use board commands for messages. Native executions are never retried automatical
 	var bodyFile string
 	var maxReadBytes int64
 	var replace, jsonRun bool
+	var traceRun, traceAttempt string
 	if action == "read-many" {
 		f.Int64Var(&maxReadBytes, "max-bytes", 64<<10, "maximum total decoded bytes across the files")
 	}
@@ -85,6 +87,8 @@ Use board commands for messages. Native executions are never retried automatical
 	}
 	if execution {
 		f.BoolVar(&jsonRun, "json", false, "write a JSON execution result")
+		f.StringVar(&traceRun, "trace", "", "record gateway execution in an existing trace")
+		f.StringVar(&traceAttempt, "trace-attempt", "", "require durable duplicate-dispatch protection for this execution ID")
 	}
 	if action == "rename" {
 		f.BoolVar(&replace, "replace", false, "use POSIX rename; may replace an existing destination (required on gVisor shared mounts)")
@@ -138,7 +142,18 @@ Use board commands for messages. Native executions are never retried automatical
 		return err
 	}
 	if execution {
-		result, err = remote.Run(ctx, client.RunRequest{Command: command, TimeoutSeconds: int(math.Ceil(timeout.Seconds()))})
+		request := client.RunRequest{Command: command, TimeoutSeconds: int(math.Ceil(timeout.Seconds()))}
+		if traceRun != "" || traceAttempt != "" {
+			idempotent := traceAttempt != ""
+			if !protocol.ValidTraceID(traceRun) || (traceAttempt != "" && !protocol.ValidTraceID(traceAttempt)) {
+				return fmt.Errorf("provide valid trace and attempt IDs")
+			}
+			if traceAttempt == "" {
+				traceAttempt = rand.Text()
+			}
+			request.Trace = &protocol.TraceLink{Run: traceRun, Attempt: traceAttempt, Idempotent: idempotent}
+		}
+		result, err = remote.Run(ctx, request)
 		// A guest command that exited reports that status, like a local command.
 		// The gateway reports a nonzero exit as execution_failed with the code.
 		// Transport, admission, cancellation, and sandbox failures exit with 1.
@@ -203,19 +218,11 @@ Use board commands for messages. Native executions are never retried automatical
 		}
 		source := os.Stdin
 		if bodyFile != "-" {
-			// A FIFO must fail validation without waiting for a writer.
-			source, err = os.OpenFile(bodyFile, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+			source, err = openRegularFile(bodyFile)
 			if err != nil {
-				return err
+				return fmt.Errorf("--body-file: %w; use --body-file - for standard input", err)
 			}
 			defer func() { _ = source.Close() }()
-			info, err := source.Stat()
-			if err != nil {
-				return err
-			}
-			if !info.Mode().IsRegular() {
-				return fmt.Errorf("--body-file requires a regular file; use --body-file - for standard input")
-			}
 		}
 		stop := context.AfterFunc(ctx, func() { _ = source.Close() })
 		defer stop()
@@ -255,4 +262,21 @@ Use board commands for messages. Native executions are never retried automatical
 		}
 		return nil
 	})
+}
+
+func openRegularFile(name string) (*os.File, error) {
+	// A FIFO must fail validation without waiting for a writer.
+	f, err := os.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err == nil && !info.Mode().IsRegular() {
+		err = fmt.Errorf("%q requires a regular file", name)
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
 }

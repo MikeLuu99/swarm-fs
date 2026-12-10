@@ -56,6 +56,7 @@ type Config struct {
 	Board              *boardconfig.Config `json:",omitempty"`
 	Execution          *ExecutionConfig    `json:",omitempty"`
 	Publish            *PublishConfig      `json:",omitempty"`
+	Trace              *TraceConfig        `json:",omitempty"`
 }
 
 // ExecutionConfig explicitly enables native code for members of named projects.
@@ -176,6 +177,9 @@ func (cfg *Config) Validate() error {
 		return err
 	}
 	if err := cfg.validatePublish(); err != nil {
+		return err
+	}
+	if err := cfg.validateTrace(); err != nil {
 		return err
 	}
 	for name, user := range cfg.Users {

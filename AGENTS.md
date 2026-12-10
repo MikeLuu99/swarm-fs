@@ -57,6 +57,8 @@ and filesystem before reporting the exercise as a swarm-fs test.
 - Keep credentials and object caches outside sandbox mounts and environment.
 - Behavior changes need focused tests and matching documentation. Add regression
   cases to existing module tests when fixing bugs.
+- Add or update property-based and TLA+ checks for each behavior change. Run
+  `make verify` before handing it off.
 - Do not silently change existing filesystem data or metadata. Get confirmation
   before formatting, migrating, deleting data, or changing live storage settings.
 - Keep changes focused. Avoid helpers and abstractions without a concrete need.

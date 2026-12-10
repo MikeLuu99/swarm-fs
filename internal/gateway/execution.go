@@ -88,6 +88,19 @@ func (s Server) execute(ctx context.Context, a access, key ssh.PublicKey, ch ssh
 		result.Code, result.Error = "permission_denied", "execution authorization changed; reconnect"
 		return
 	}
+	if request.Trace != nil {
+		finish, code := s.traceExecution(ctx, *request.Trace, a, key, cfg)
+		if code != "" {
+			result.Code, result.Error = "trace_"+code, "could not record execution admission"
+			if code == "duplicate_execution" || code == "unavailable" {
+				result.Outcome = protocol.RunUnknown
+			}
+			return
+		}
+		if finish != nil {
+			defer func() { finish(result) }()
+		}
+	}
 	e := a.execution
 	if e.maxSeconds == 0 {
 		result.Code, result.Error = "execution_disabled", "execution is not enabled for this identity in this project"

@@ -51,15 +51,22 @@ docker run --rm --network none --entrypoint /usr/local/bin/python \
 network=(--network none)
 remote=( -e SWARM_REMOTE_TEST=0 )
 mounts=()
+test_timeout=5m
 if [[ -n $storage_config ]]; then
     network=(--network bridge)
     remote=( -e SWARM_REMOTE_TEST=1 )
+    # The remote suite includes several independent authenticated handoffs.
+    test_timeout=8m
     mounts+=( --mount type=bind,source="$storage_config",target=/run/storage.env,readonly )
 else
     local_data=$(docker volume create --label swarm.test=ml-cpu)
     mounts+=( --mount type=volume,source="$local_data",target=/ml-data )
 fi
-for phase in prepare train verify; do
+phases=(prepare train verify)
+if [[ -n ${SWARM_TELEMETRY_SAMPLES:-} ]]; then
+    phases=(prepare train)
+fi
+for phase in "${phases[@]}"; do
     echo "Running $phase phase (bounded; private logs)."
     if ! docker run --rm --privileged --cgroupns=host "${network[@]}" \
         --mount type=bind,source=/sys/fs/cgroup,target=/sys/fs/cgroup \
@@ -72,7 +79,8 @@ for phase in prepare train verify; do
         --mount type=bind,source="$tempdir/train.csv",target=/fixture/train.csv,readonly \
         --mount type=bind,source="$results",target=/results \
         "${mounts[@]}" "${remote[@]}" \
-        -e SWARM_ML_PHASE="$phase" -e SWARM_ML_RUN="$namespace" \
+        -e SWARM_ML_PHASE="$phase" -e SWARM_ML_RUN="$namespace" -e SWARM_ML_TEST_TIMEOUT="$test_timeout" \
+        -e SWARM_TELEMETRY_SAMPLES="${SWARM_TELEMETRY_SAMPLES:-}" \
         -e SWARM_ML_RUNTIME=/srv/agent-runtime -e SWARM_BENCHMARK_DIR=/results \
         -e SANDBOX_CGROUP_PARENT=/sys/fs/cgroup -e ANTONFS_TEST_BINARY=/anton-fs \
         -e SANDBOX_MOUNT_ROOT=/mnt --entrypoint bash anton-fs-test -ec '
@@ -81,7 +89,10 @@ mounted=0
 cleanup() {
     status=$?
     trap - EXIT
-    if [[ $mounted == 1 ]]; then timeout --kill-after=5s 20s juicefs umount /mnt || status=1; fi
+    if [[ $mounted == 1 ]] && ! timeout --kill-after=5s 20s juicefs umount /mnt; then
+        # The test process has exited and this container owns the mount.
+        timeout --kill-after=5s 20s juicefs umount --force /mnt || status=1
+    fi
     exit "$status"
 }
 trap cleanup EXIT
@@ -104,7 +115,7 @@ timeout 90s juicefs --no-agent mount -d --no-internal --backup-meta 0 \
     --max-readahead 0M --prefetch 0 --writeback=false --open-cache=0 \
     --metrics 127.0.0.1:9567 --log /results/mount-$SWARM_ML_PHASE.private.log "$META_URL" /mnt
 mounted=1
-/mount.test -test.v -test.timeout 5m -test.run "^TestCPUTrainingIntegration$"
+/mount.test -test.v -test.timeout "$SWARM_ML_TEST_TIMEOUT" -test.run "^TestCPUTrainingIntegration$"
 ' > "$results/$phase.private.log" 2>&1; then
         echo "Training $phase failed. Inspect private logs in $results." >&2
         if [[ -z $storage_config ]]; then
@@ -113,6 +124,11 @@ mounted=1
         exit 1
     fi
 done
+if [[ -n ${SWARM_TELEMETRY_SAMPLES:-} ]]; then
+    test -s "$results/telemetry.json"
+    printf 'Telemetry measurements: %s/telemetry.json\n' "$results"
+    exit 0
+fi
 docker run --rm --network none --entrypoint /usr/local/bin/python \
     --mount type=bind,source="$results",target=/results,readonly "$runtime_image" -c \
     'import json; from pathlib import Path; report=json.loads(Path("/results/training.json").read_text()); assert report["fresh_mount_verified"] and report["metrics"]["resumed"]'

@@ -86,6 +86,11 @@ JuiceFS stores internal chunks in R2. Those objects are not the filesystem's log
 - [ ] The same allow/deny directory cases through every supported adapter.
 - [ ] Documented consistency, session/credential expiry, revocation, and protocol semantics for each method.
 - [ ] Per-file audit history across access methods.
+- [x] Telemetry and Trace for agent runs, with MCP and gateway correlation
+      and RBAC-checked training export.
+- [x] Shared task timelines, durable outcome replay, and supervised export
+      from observed model turns.
+- [ ] OpenTelemetry export and a dashboard trace viewer.
 
 ## Additional roadmap
 

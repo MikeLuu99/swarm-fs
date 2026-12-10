@@ -37,7 +37,12 @@ import (
 
 func fixtureMCP(t *testing.T, remote *client.Client, groups mcpserver.Groups) *mcp.ClientSession {
 	t.Helper()
-	server, err := mcpserver.New(t.Context(), remote, mcpserver.Options{Groups: groups})
+	return fixtureMCPWithOptions(t, remote, mcpserver.Options{Groups: groups})
+}
+
+func fixtureMCPWithOptions(t *testing.T, remote *client.Client, options mcpserver.Options) *mcp.ClientSession {
+	t.Helper()
+	server, err := mcpserver.New(t.Context(), remote, options)
 	if err != nil {
 		t.Fatal(err)
 	}

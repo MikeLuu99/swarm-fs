@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"os/exec"
@@ -34,6 +35,7 @@ import (
 
 	"github.com/MikeLuu99/swarm-fs/internal/board"
 	"github.com/MikeLuu99/swarm-fs/internal/gateway"
+	"github.com/MikeLuu99/swarm-fs/internal/mcpserver"
 	"github.com/MikeLuu99/swarm-fs/internal/mountclient"
 	"github.com/MikeLuu99/swarm-fs/internal/publishstore"
 	"github.com/MikeLuu99/swarm-fs/pkg/client"
@@ -167,6 +169,7 @@ func TestCPUTrainingIntegration(t *testing.T) {
 			}
 		}
 		verifyPersistedCheckpointVersions(t, base, evidence.PublishedVersions)
+		verifyTracePersistence(t, filepath.Join(base, "traces/acme/alice/trace-native"))
 		evidence.FreshMountVerified = true
 		writeTrainingEvidence(t, manifest, evidence)
 		t.Log("fresh mount verified manifest, checkpoint, metrics, and both published checkpoint pointers")
@@ -219,10 +222,15 @@ func TestCPUTrainingIntegration(t *testing.T) {
 	f.config.Execution = &gateway.ExecutionConfig{Projects: []string{"acme"}, MaxSeconds: 60, MaxConcurrent: 1}
 	f.config.Board = &board.Config{Directory: filepath.Join(f.dir, "boards"), Namespace: "cpu-training"}
 	f.config.Publish = &gateway.PublishConfig{Directory: filepath.Join(base, "published"), Projects: []string{"acme"}}
+	configureFixtureTrace(t, f, filepath.Join(base, "traces"))
 	f.save(t)
 	f.start(t)
 	alice := fixtureClient(t, f, "alice", f.alice)
 	bob := fixtureClient(t, f, "bob", f.bob)
+	if os.Getenv("SWARM_TELEMETRY_SAMPLES") != "" {
+		benchmarkTelemetry(t, alice, remote)
+		return
+	}
 	run := func(script string) (client.RunResult, error) {
 		return alice.Run(t.Context(), client.RunRequest{Command: []string{"/bin/bash", "-c", script}, TimeoutSeconds: 60})
 	}
@@ -270,6 +278,9 @@ PYNET`)
 			t.Fatal("cold training did not fetch dataset/code from R2")
 		}
 	}
+	testStageTrainingInputs(t, f, bob, datasetSHA, codeSHA)
+	testTrainingRunDiff(t, f, runManifestHash)
+	testJuiceFSTrace(t, alice, filepath.Join(base, "traces"))
 	var firstMetrics trainingMetrics
 	if err := json.Unmarshal([]byte(first.Stdout), &firstMetrics); err != nil {
 		t.Fatal(err)
@@ -304,6 +315,7 @@ PYNET`)
 	lastPointer := publishTrainingCheckpoint(t, alice, base, resumed.RunID, 420, 1)
 	evidence.PublishedVersions = []checkpointPointer{firstPointer, lastPointer}
 	verifyReviewedCheckpointVersions(t, alice, bob, evidence.PublishedVersions)
+	testPortableCheckpoints(t, f, alice, bob, base)
 	image, err := os.ReadFile(filepath.Join(os.Getenv("SWARM_BENCHMARK_DIR"), "runtime-image.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -351,21 +363,21 @@ PYNET`)
 
 func testTrainingManifest(t *testing.T, f *gatewayFixture, reviewer *client.Client, datasetSHA, codeSHA string) string {
 	t.Helper()
-	profile := filepath.Join(f.dir, "experiment-profile.json")
-	data, err := json.Marshal(mountclient.Profile{
-		Server: f.address, User: "alice", HostKey: string(ssh.MarshalAuthorizedKey(f.host.PublicKey())),
-		IdentityFile: f.aliceKeyFile,
-	})
+	profile := trainingExperimentProfile(t, f)
+	inputs := filepath.Join(t.TempDir(), "inputs.json")
+	data, err := json.Marshal([]experimentInput{{
+		Name: "code/train.py", experimentFile: experimentFile{Path: "/code/train.py", SHA256: codeSHA},
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(profile, data, 0600); err != nil {
+	if err := os.WriteFile(inputs, data, 0600); err != nil {
 		t.Fatal(err)
 	}
 	const dir = "/experiments/demo"
 	args := []string{"experiment", "init", "--profile", profile, "--code-revision", codeSHA,
 		"--dataset", "/datasets/train.csv", "--dataset-sha256", datasetSHA,
-		"--lock", "/code/requirements.lock", "--seed", "42", "--checkpoint", "checkpoint.npz", "acme", dir}
+		"--inputs", inputs, "--lock", "/code/requirements.lock", "--seed", "42", "--checkpoint", "checkpoint.npz", "acme", dir}
 	command := exec.CommandContext(t.Context(), os.Getenv("ANTONFS_TEST_BINARY"), args...)
 	output, err := command.Output()
 	if err != nil {
@@ -383,7 +395,8 @@ func testTrainingManifest(t *testing.T, f *gatewayFixture, reviewer *client.Clie
 		manifest.CodeRevision != codeSHA || manifest.Seed == nil || *manifest.Seed != 42 ||
 		manifest.Dataset == nil || manifest.Dataset.SHA256 != datasetSHA || manifest.Dataset.Verified ||
 		manifest.DependencyLock == nil || !manifest.DependencyLock.Verified ||
-		manifest.DependencyLock.SHA256 != fileSHA256(t, "/example/requirements.lock") {
+		manifest.DependencyLock.SHA256 != fileSHA256(t, "/example/requirements.lock") ||
+		len(manifest.Inputs) != 1 || manifest.Inputs[0].SHA256 != codeSHA {
 		t.Fatalf("incorrect experiment manifest: %s", output)
 	}
 	if duplicate, err := exec.CommandContext(t.Context(), os.Getenv("ANTONFS_TEST_BINARY"), args...).CombinedOutput(); err == nil ||
@@ -400,9 +413,254 @@ func testTrainingManifest(t *testing.T, f *gatewayFixture, reviewer *client.Clie
 	if _, err := initializeExperiment(t.Context(), reviewer, experimentManifest{RunDirectory: "/experiments/forbidden"}); err == nil {
 		t.Fatal("reviewer created an experiment")
 	}
-	t.Log("CLI created a reproducible manifest and denied duplicate initialization and reviewer writes")
 	sum := sha256.Sum256(output)
 	return hex.EncodeToString(sum[:])
+}
+
+func testStageTrainingInputs(t *testing.T, f *gatewayFixture, reviewer *client.Client, datasetSHA, codeSHA string) {
+	t.Helper()
+	const dir = "/experiments/demo"
+	profile := trainingExperimentProfile(t, f)
+	data, err := reviewer.ReadFile(t.Context(), dir+"/run.json", experimentManifestLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest experimentManifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	worker := t.TempDir()
+	for range 2 {
+		args := []string{"experiment", "stage", "--to", worker, "--profile", profile, "acme", dir}
+		if out, err := exec.CommandContext(t.Context(), os.Getenv("ANTONFS_TEST_BINARY"), args...).CombinedOutput(); err != nil {
+			t.Fatalf("stage training inputs: %s %v", out, err)
+		}
+	}
+	if fileSHA256(t, filepath.Join(worker, "train.csv")) != datasetSHA ||
+		fileSHA256(t, filepath.Join(worker, "code/train.py")) != codeSHA ||
+		fileSHA256(t, filepath.Join(worker, "requirements.lock")) != manifest.DependencyLock.SHA256 {
+		t.Fatal("worker did not receive the pinned training inputs")
+	}
+	if err := stageExperiment(t.Context(), reviewer, manifest, worker); err == nil {
+		t.Fatal("reviewer staged a cached file without an input grant")
+	}
+	t.Log("Fresh worker staged verified inputs and denied a cache hit without an input grant")
+}
+
+func trainingExperimentProfile(t *testing.T, f *gatewayFixture) string {
+	t.Helper()
+	return writeTrainingProfile(t, f, "alice", f.aliceKeyFile)
+}
+
+func testJuiceFSTrace(t *testing.T, remote *client.Client, directory string) {
+	t.Helper()
+	const run = "trace-native"
+	opened, err := remote.Trace(t.Context(), protocol.TraceRequest{
+		Action: "start", Run: run, CaptureContent: true, Event: &protocol.TraceEvent{ID: "start"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := fixtureMCPWithOptions(t, remote, mcpserver.Options{
+		Groups: mcpserver.Groups{Bash: true}, Trace: remote, TraceRun: run, TraceContent: true, TraceRevision: opened.ViewRevision,
+	})
+	command := mcpserver.BashInput{Command: "printf traced-native"}
+	unlock := holdTraceJournal(t, directory, run)
+	if result, failed := mcpCall[client.RunResult](t, session, "bash", command); failed || result.Result.Stdout != "traced-native" {
+		t.Fatalf("traced Bash failed: %+v", result)
+	}
+	unlock()
+	show := protocol.TraceRequest{Action: "show", Run: run, Content: true}
+	timeline := waitTraceRecords(t, remote, show, 5)
+	checkCorrelatedTrace(t, timeline, "")
+	strict := client.RunRequest{
+		Command: []string{"/bin/bash", "-c", command.Command},
+		Trace:   &protocol.TraceLink{Run: run, Attempt: "idempotent", Idempotent: true},
+	}
+	if result, err := remote.Run(t.Context(), strict); err != nil || result.Stdout != "traced-native" {
+		t.Fatalf("idempotent execution failed: %+v %v", result, err)
+	}
+	_, err = remote.Run(t.Context(), strict)
+	var runErr *client.RunError
+	if !errors.As(err, &runErr) || runErr.Code != "trace_duplicate_execution" {
+		t.Fatalf("duplicate execution was not refused: %v", err)
+	}
+	traceFixtureUpdate(t, remote, run, "seal", protocol.TraceEvent{ID: "seal"})
+	if completed := waitTraceRecords(t, remote, show, 8); completed.Header == nil || completed.Header.State != "complete" {
+		t.Fatalf("seal did not wait for native telemetry: %+v", completed)
+	}
+	t.Log("JuiceFS trace correlated MCP and real gVisor outcomes and refused duplicate dispatch")
+}
+
+func verifyTracePersistence(t *testing.T, dir string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, "episode.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var index struct {
+		Header  protocol.TraceHeader
+		Entries []struct {
+			Record protocol.TraceRecord
+			Body   string
+			Inline json.RawMessage
+		}
+	}
+	if err := json.Unmarshal(data, &index); err != nil || index.Header.State != "complete" {
+		t.Fatalf("fresh mount lost the sealed trace: %v", err)
+	}
+	for _, item := range index.Entries {
+		if item.Record.Origin == "harness" && item.Record.Event.Kind == "tool_result" {
+			payload := []byte(item.Inline)
+			var err error
+			if len(payload) == 0 {
+				payload, err = os.ReadFile(filepath.Join(dir, item.Body))
+			}
+			digest := sha256.Sum256(payload)
+			if err != nil || !bytes.Contains(payload, []byte("traced-native")) || hex.EncodeToString(digest[:]) != item.Body {
+				t.Fatalf("fresh mount lost the captured tool result: %v", err)
+			}
+			t.Log("fresh mount verified the sealed trace and captured tool result digest")
+			return
+		}
+	}
+	t.Fatal("persisted trace is missing the harness tool result")
+}
+
+func writeTrainingProfile(t *testing.T, f *gatewayFixture, user, key string) string {
+	t.Helper()
+	profile := filepath.Join(t.TempDir(), "experiment-profile.json")
+	data, err := json.Marshal(mountclient.Profile{
+		Server: f.address, User: user, HostKey: string(ssh.MarshalAuthorizedKey(f.host.PublicKey())),
+		IdentityFile: key,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(profile, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return profile
+}
+
+func testTrainingRunDiff(t *testing.T, f *gatewayFixture, manifestSHA string) {
+	t.Helper()
+	const from, to = "/experiments/demo", "/experiments/diff"
+	writer := trainingExperimentProfile(t, f)
+	reviewer := writeTrainingProfile(t, f, "bob", filepath.Join(f.dir, "bob_key"))
+	cli := func(args ...string) *exec.Cmd {
+		return exec.CommandContext(t.Context(), os.Getenv("ANTONFS_TEST_BINARY"), args...)
+	}
+	inputs := filepath.Join(t.TempDir(), "inputs.json")
+	input := []experimentInput{{
+		Name: "code/train.py", experimentFile: experimentFile{Path: from + "/run.json", SHA256: manifestSHA},
+	}}
+	data, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(inputs, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := cli("experiment", "init", "--profile", writer, "--inputs", inputs, "acme", to).CombinedOutput(); err != nil {
+		t.Fatalf("create comparison run: %s %v", out, err)
+	}
+	out, err := cli("diff", "--profile", writer, "acme", from, to, "--name-status", "--", "code/").CombinedOutput()
+	if err != nil || string(out) != "M\tinput \"code/train.py\"\n" {
+		t.Fatalf("name-status diff: %s %v", out, err)
+	}
+	out, err = cli("diff", "--json", "--profile", writer, "acme", from, to, "--", "code").CombinedOutput()
+	var changes []runDiffChange
+	if err != nil || json.Unmarshal(out, &changes) != nil || len(changes) != 1 ||
+		changes[0].Before == nil || changes[0].Before.Path != "/code/train.py" ||
+		changes[0].After == nil || changes[0].After.SHA256 != manifestSHA {
+		t.Fatalf("JSON diff: %s %v", out, err)
+	}
+	out, err = cli("diff", "--profile", reviewer, "--json", "acme", to, to).CombinedOutput()
+	if err != nil || string(out) != "[]\n" {
+		t.Fatalf("identical accessible runs: %s %v", out, err)
+	}
+	for _, runs := range [][2]string{{from, to}, {to, from}} {
+		var stderr bytes.Buffer
+		command := cli("diff", "--profile", reviewer, "--json", "acme", runs[0], runs[1], "--", "code")
+		command.Stderr = &stderr
+		if out, err := command.Output(); err == nil || len(out) != 0 ||
+			!strings.Contains(stderr.String(), "a changed input source is unavailable") {
+			t.Fatalf("diff exposed a source outside the reviewer's grants: %s %s %v", out, stderr.String(), err)
+		}
+	}
+	t.Log("Run diff compared both digests and denied a changed input source on either side")
+}
+
+func testPortableCheckpoints(t *testing.T, f *gatewayFixture, writer, reader *client.Client, base string) {
+	t.Helper()
+	profile := trainingExperimentProfile(t, f)
+	const run = "/experiments/demo"
+	cli := func(args ...string) ([]byte, error) {
+		full := append([]string{"experiment"}, args...)
+		full = append(full, "--profile", profile, "acme", run)
+		return exec.CommandContext(t.Context(), os.Getenv("ANTONFS_TEST_BINARY"), full...).CombinedOutput()
+	}
+	first := filepath.Join(base, "data/experiments/demo/checkpoint-400.npz")
+	next := filepath.Join(base, "data/experiments/demo/checkpoint-420.npz")
+	for range 2 {
+		if out, err := cli("save", "--file", first, "--expect", "0", "--request-id", "portable-400"); err != nil {
+			t.Fatalf("save or replay checkpoint: %s %v", out, err)
+		}
+	}
+	if out, err := cli("save", "--file", next, "--expect", "0", "--request-id", "stale"); err == nil ||
+		!bytes.Contains(out, []byte("conflict")) {
+		t.Fatalf("stale checkpoint save: %s %v", out, err)
+	}
+	working := filepath.Join(t.TempDir(), "checkpoint.npz")
+	if out, err := cli("restore", "--to", working); err != nil || fileSHA256(t, working) != fileSHA256(t, first) {
+		t.Fatalf("stale save changed the recoverable checkpoint: %s %v", out, err)
+	}
+	if out, err := cli("save", "--file", next, "--expect", "1", "--request-id", "portable-420"); err != nil {
+		t.Fatalf("save next checkpoint: %s %v", out, err)
+	}
+	manifest := experimentManifest{RunDirectory: run, Checkpoint: run + "/checkpoint.npz"}
+	worker := t.TempDir()
+	restored := filepath.Join(worker, "checkpoint.npz")
+	if err := restoreExperiment(t.Context(), reader, manifest, restored, 0, io.Discard); err != nil ||
+		fileSHA256(t, restored) != fileSHA256(t, next) {
+		t.Fatalf("fresh reader did not restore the latest checkpoint: %v", err)
+	}
+	if out, err := cli("restore", "--to", working, "--version", "1"); err != nil || fileSHA256(t, working) != fileSHA256(t, first) {
+		t.Fatalf("restore prior checkpoint: %s %v", out, err)
+	}
+	if out, err := cli("stage", "--to", worker); err != nil {
+		t.Fatalf("stage replacement worker inputs: %s %v", out, err)
+	}
+	testTrainFromPortableCheckpoint(t, writer, worker)
+	t.Log("Portable checkpoint saves replay safely and reject stale writers; a fresh worker resumed from a verified restore")
+}
+
+func testTrainFromPortableCheckpoint(t *testing.T, writer *client.Client, local string) {
+	t.Helper()
+	const input = "/experiments/demo/portable-worker/"
+	if err := writer.MkdirAll(t.Context(), input+"code"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"code/train.py", "train.csv", "checkpoint.npz"} {
+		// The code and dataset have already been verified by the stage command.
+		data, err := os.ReadFile(filepath.Join(local, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.WriteFile(t.Context(), input+name, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, err := writer.Run(t.Context(), client.RunRequest{
+		Command: []string{"/usr/local/bin/python", "/project" + input + "code/train.py", "--data",
+			"/project" + input + "train.csv", "--output", "/project" + input, "--resume", "--epochs", "1"},
+		TimeoutSeconds: 60,
+	})
+	var metrics trainingMetrics
+	if err != nil || json.Unmarshal([]byte(result.Stdout), &metrics) != nil || !metrics.Resumed || metrics.Epochs != 421 {
+		t.Fatalf("replacement worker did not resume from the restored checkpoint: %v %s %s", err, result.Stdout, result.Stderr)
+	}
 }
 
 func interruptTraining(t *testing.T, writer *client.Client, base, cgroup, command string) int {

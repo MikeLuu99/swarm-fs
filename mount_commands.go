@@ -47,8 +47,10 @@ Commands:
   board    serve --config FILE  Run the independent local board service
   fs       ls|read|write|mkdir|rename|rm  Files without a local mount
   publish  put|get|history  Optional versioned artifacts
+  trace    help|start|record|show|task|flush|export|dataset  Telemetry and Trace
   exec     [--profile FILE] PROJECT -- COMMAND [ARGS...]  Remote gVisor execution
-  experiment init [OPTIONS] PROJECT RUN_DIRECTORY  Record a reproducible run
+  experiment init|stage|save|restore  Run manifests, inputs, and checkpoints
+  diff     [--name-status | --json] PROJECT FROM_RUN TO_RUN [-- PATH...]  Compare run manifests
   mcp      [--profile FILE] [--tools GROUPS] PROJECT  Stdio MCP adapter
   serve    -config gateway.json
   login    -server HOST:PORT -user NAME -identity KEY -host-key HOST_KEY.pub
@@ -105,8 +107,14 @@ administrator-approved SSH key and a host public key supplied by the admin.`)
 	if args[0] == "experiment" {
 		return experimentCommand(ctx, args[1:], os.Stdout)
 	}
+	if args[0] == "diff" {
+		return diffCommand(ctx, args[1:], os.Stdout)
+	}
 	if args[0] == "publish" {
 		return publishCommand(ctx, args[1:])
+	}
+	if args[0] == "trace" {
+		return traceCommand(ctx, args[1:], os.Stdin, os.Stdout)
 	}
 	if args[0] == "mcp" {
 		return mcpCommand(ctx, args[1:])

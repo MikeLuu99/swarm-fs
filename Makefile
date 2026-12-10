@@ -50,6 +50,10 @@ dashboard: build dashboard-build
 fmt:
 	go fmt ./...
 
+.PHONY: bench-telemetry-neon-r2
+bench-telemetry-neon-r2:
+	SWARM_TELEMETRY_SAMPLES=$${SWARM_TELEMETRY_SAMPLES:-8} bash scripts/test-ml-cpu.sh "$(REMOTE_STORAGE_CONFIG)"
+
 runtime-build:
 	docker build -f deploy/Dockerfile.runtime --build-arg RUNTIME_REQUIREMENTS="$(RUNTIME_REQUIREMENTS)" -t "$(RUNTIME_IMAGE)" .
 

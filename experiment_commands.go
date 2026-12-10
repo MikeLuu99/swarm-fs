@@ -42,34 +42,53 @@ type experimentFile struct {
 	Verified bool   `json:"verified"`
 }
 
+type experimentInput struct {
+	Name string `json:"name"`
+	experimentFile
+}
+
 type experimentManifest struct {
-	SchemaVersion  int             `json:"schema_version"`
-	Project        string          `json:"project"`
-	RunDirectory   string          `json:"run_directory"`
-	CreatedAt      time.Time       `json:"created_at"`
-	CodeRevision   string          `json:"code_revision,omitempty"`
-	Dataset        *experimentFile `json:"dataset,omitempty"`
-	DependencyLock *experimentFile `json:"dependency_lock,omitempty"`
-	Seed           *int64          `json:"seed,omitempty"`
-	Checkpoint     string          `json:"checkpoint,omitempty"`
+	SchemaVersion  int               `json:"schema_version"`
+	Project        string            `json:"project"`
+	RunDirectory   string            `json:"run_directory"`
+	CreatedAt      time.Time         `json:"created_at"`
+	CodeRevision   string            `json:"code_revision,omitempty"`
+	Dataset        *experimentFile   `json:"dataset,omitempty"`
+	DependencyLock *experimentFile   `json:"dependency_lock,omitempty"`
+	Inputs         []experimentInput `json:"inputs,omitempty"`
+	Seed           *int64            `json:"seed,omitempty"`
+	Checkpoint     string            `json:"checkpoint,omitempty"`
 }
 
 func experimentCommand(ctx context.Context, args []string, stdout io.Writer) error {
 	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
-		_, err := fmt.Fprintln(stdout, `Create an experiment directory and run.json through an authenticated file session.
+		_, err := fmt.Fprintln(stdout, `Record a run, stage verified inputs, or hand off a checkpoint.
   swarm-fs experiment init [--profile FILE] [--timeout 2m] [--code-revision REV]
     [--dataset PATH [--dataset-sha256 HEX]] [--lock PATH] [--seed N]
-    [--checkpoint RELATIVE_PATH] PROJECT RUN_DIRECTORY
+    [--inputs LOCAL_JSON] [--checkpoint RELATIVE_PATH] PROJECT RUN_DIRECTORY
+  swarm-fs experiment stage --to LOCAL_DIRECTORY [--profile FILE] PROJECT RUN_DIRECTORY
+  swarm-fs experiment save --file LOCAL_FILE --expect VERSION --request-id ID
+    [--profile FILE] PROJECT RUN_DIRECTORY
+  swarm-fs experiment restore --to LOCAL_FILE [--version VERSION] [--profile FILE]
+    PROJECT RUN_DIRECTORY
 
 Run, dataset, and lock paths are absolute paths in the SFTP view.
-The run directory must be new and its parent must exist. Flags precede PROJECT.
-The command records inputs and prints the manifest for use by your training code.`)
+The init run directory must be new and its parent must exist. Flags precede PROJECT.
+The inputs JSON lists named files with optional precomputed SHA-256 digests.
+Each operation accepts --timeout (default 2m). Save and restore require publish support.`)
 		return err
 	}
-	if args[0] != "init" {
+	switch args[0] {
+	case "init":
+		return experimentInit(ctx, args[1:], stdout)
+	case "stage", "save", "restore":
+		return experimentTransfer(ctx, args[0], args[1:], stdout)
+	default:
 		return fmt.Errorf("unknown experiment command %q; run swarm-fs experiment help", args[0])
 	}
+}
 
+func experimentInit(ctx context.Context, args []string, stdout io.Writer) error {
 	f := flag.NewFlagSet("experiment init", flag.ContinueOnError)
 	profile := f.String("profile", "", "existing pinned SSH login profile")
 	timeout := f.Duration("timeout", 2*time.Minute, "maximum time for file operations and checksums")
@@ -77,9 +96,10 @@ The command records inputs and prints the manifest for use by your training code
 	dataset := f.String("dataset", "", "dataset file in the SFTP view")
 	datasetHash := f.String("dataset-sha256", "", "precomputed SHA-256 to record without downloading the dataset")
 	lock := f.String("lock", "", "dependency lock file in the SFTP view")
+	inputs := f.String("inputs", "", "local JSON array of named experiment inputs")
 	seed := f.Int64("seed", 0, "seed supplied to the training code")
 	checkpoint := f.String("checkpoint", "", "optional relative checkpoint path within the run directory")
-	if err := f.Parse(args[1:]); err != nil {
+	if err := f.Parse(args); err != nil {
 		return err
 	}
 	if f.NArg() != 2 || *timeout <= 0 || *timeout > 24*time.Hour {
@@ -134,6 +154,16 @@ The command records inputs and prints the manifest for use by your training code
 		}
 		manifest.DependencyLock = &experimentFile{Path: *lock}
 	}
+	if *inputs != "" {
+		var err error
+		manifest.Inputs, err = readExperimentInputs(*inputs)
+		if err != nil {
+			return err
+		}
+		if _, err := manifest.stageInputs(); err != nil {
+			return err
+		}
+	}
 	var err error
 	if *profile == "" {
 		*profile, err = mountclient.DefaultProfile()
@@ -166,7 +196,11 @@ func initializeExperiment(ctx context.Context, remote *client.Client, manifest e
 		if _, hasLink := files.HasExtension("hardlink@openssh.com"); !hasLink {
 			return fmt.Errorf("gateway must support atomic hard links to create run.json")
 		}
-		for _, input := range []*experimentFile{manifest.Dataset, manifest.DependencyLock} {
+		inputs := []*experimentFile{manifest.Dataset, manifest.DependencyLock}
+		for index := range manifest.Inputs {
+			inputs = append(inputs, &manifest.Inputs[index].experimentFile)
+		}
+		for _, input := range inputs {
 			if input != nil {
 				if err := checksumExperimentFile(files, input); err != nil {
 					return fmt.Errorf("read experiment input %q: %w", input.Path, err)
@@ -179,6 +213,9 @@ func initializeExperiment(ctx context.Context, remote *client.Client, manifest e
 			return err
 		}
 		data = append(data, '\n')
+		if len(data) > experimentManifestLimit {
+			return fmt.Errorf("experiment manifest exceeds %d bytes", experimentManifestLimit)
+		}
 		if err := files.Mkdir(manifest.RunDirectory); err != nil {
 			return fmt.Errorf("create new run directory %q (its parent must exist and be writable): %w", manifest.RunDirectory, err)
 		}
@@ -206,6 +243,13 @@ func initializeExperiment(ctx context.Context, remote *client.Client, manifest e
 }
 
 func checksumExperimentFile(files *sftp.Client, input *experimentFile) (err error) {
+	stat, err := files.Stat(input.Path)
+	if err != nil {
+		return err
+	}
+	if !stat.Mode().IsRegular() {
+		return fmt.Errorf("expected a regular file")
+	}
 	file, err := files.Open(input.Path)
 	if err != nil {
 		return err
