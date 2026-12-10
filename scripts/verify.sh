@@ -31,8 +31,8 @@ fuzz ./pkg/sandbox FuzzPolicyGrantAuthority 15s
 fuzz ./internal/fileworker FuzzSFTPGrantConfinement 15s
 fuzz ./internal/gateway FuzzProjectGrantIsolation 15s
 fuzz ./internal/publishstore FuzzPublishHistory 100x
-fuzz . FuzzVerifiedExperimentTransfer 10s
-fuzz . FuzzRunManifestDiff 10s
+fuzz ./internal/cli FuzzVerifiedExperimentTransfer 10s
+fuzz ./internal/cli FuzzRunManifestDiff 10s
 fuzz ./internal/trace FuzzTraceEventDelivery 10s
 fuzz ./internal/trace FuzzTraceObservationCommit 10s
 fuzz ./internal/trace FuzzTraceExportAuthorization 10s

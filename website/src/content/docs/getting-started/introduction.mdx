@@ -46,7 +46,8 @@ For real persistence, an admin must mount the intended PostgreSQL/R2-backed Juic
 ## Repository layout
 
 ```text
-main.go / mount_commands.go  CLI and trusted task launcher
+main.go                      Executable entry point
+internal/cli/                CLI commands, trusted task launcher, and integration tests
 internal/gateway/            SSH authentication, project roles, session lifecycle
 internal/fileworker/         SFTP worker confined to granted project directories
 internal/mountclient/        Pinned host identity, profiles, SSHFS lifecycle
@@ -56,6 +57,7 @@ dashboard/                   Astro admin UI served locally by the Go CLI
 pkg/sandbox/                 Role grants, gVisor/Bubblewrap runners, cgroups, boundary tests
 config/                      Example gateway, task policy, and storage settings
 scripts/storage.sh           Explicit validation, initialization, and mount
+scripts/storage_test.go      Storage script tests
 scripts/test-linux.sh        Disposable local-backend integration tests
 deploy/                      Worker, runtime, test images; optional PostgreSQL
 docs/                        Detailed storage, mounting, and sandbox guides

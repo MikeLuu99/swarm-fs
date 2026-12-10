@@ -37,7 +37,7 @@ docker cp "$runtime_container":/. "$tempdir/runtime/"
 # owned by the invoking user on Linux. The enclosing scratch dir stays private.
 chmod 0755 "$tempdir/runtime"
 docker image inspect "$runtime_image" --format '{{json .Id}}' > "$results/runtime-image.json"
-CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go test -c -o "$tempdir/mount.test" .
+CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go test -c -o "$tempdir/mount.test" ./internal/cli
 CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -o "$tempdir/anton-fs" .
 docker run --rm --entrypoint cat anton-fs-worker /usr/local/bin/juicefs > "$tempdir/juicefs"
 chmod 755 "$tempdir/juicefs"
