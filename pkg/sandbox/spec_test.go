@@ -19,6 +19,7 @@ package sandbox
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -273,6 +274,43 @@ func TestPersistentAgentState(t *testing.T) {
 	p.StateRoot = p.Root
 	if _, _, err := p.Prepare("alice", []string{"/bin/sh"}); err == nil {
 		t.Fatal("shared state root accepted")
+	}
+}
+
+func TestPrepareWorkerAllocatesNoRun(t *testing.T) {
+	p := testPolicy(t)
+	p.StateRoot = filepath.Join(filepath.Dir(p.Root), "state")
+	for _, dir := range []string{p.StateRoot, filepath.Join(p.RuntimeRoot, "project/state")} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	command := []string{"/usr/local/bin/anton-fs", "sftp-worker", ".", "frontend"}
+	worker, err := p.PrepareWorker("alice", command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var targets []string
+	for _, mount := range worker.Mounts {
+		targets = append(targets, mount.Target)
+	}
+	// Grants and private state stay; only the per-run workspace is absent.
+	if !slices.Equal(targets, []string{"/project/frontend", "/memory", "/project/state"}) || !worker.Mounts[0].Writable ||
+		!slices.Equal(worker.Command, command) || worker.Identity != p.Identity || worker.Limits != p.Limits {
+		t.Fatalf("wrong worker view: %+v", worker)
+	}
+	if err := worker.validate(false); err != nil {
+		t.Fatalf("worker view rejected: %v", err)
+	}
+	if err := worker.validate(true); err == nil {
+		t.Fatal("a view without run directories was accepted as a task")
+	}
+	if runs, err := os.ReadDir(p.RunsRoot); err != nil || len(runs) != 0 {
+		t.Fatalf("worker preparation allocated a run: %v %v", runs, err)
+	}
+	task, run, err := p.Prepare("alice", []string{"/bin/sh"})
+	if err != nil || run == "" || task.validate(true) != nil {
+		t.Fatalf("task preparation lost its run directories: %v", err)
 	}
 }
 

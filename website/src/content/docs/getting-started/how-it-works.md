@@ -54,7 +54,7 @@ flowchart LR
 
 Alice has no backend grant, so `/project/backend` is absent from her view. Both agents can work on the same underlying frontend data with different access modes.
 
-`pkg/sandbox.Policy` maps controller-selected agents to roles. Each role grants a directory under `Root`, its sandbox target, and read or write access. Agents receive all grants from their assigned roles. The system rejects conflicting or overlapping grants. Targets must be under `/memory`, `/inputs`, or `/project`. `/memory` and `/inputs` are always read-only. Each preparation also creates unique writable `/work` and `/output` directories under `RunsRoot`.
+`pkg/sandbox.Policy` maps controller-selected agents to roles. Each role grants a directory under `Root`, its sandbox target, and read or write access. Agents receive all grants from their assigned roles. The system rejects conflicting or overlapping grants. Targets must be under `/memory`, `/inputs`, or `/project`. `/memory` and `/inputs` are always read-only. Each native run also creates unique writable `/work` and `/output` directories under `RunsRoot`. File sessions use the same grants without run directories.
 
 | Directory | Frontend agent | Backend agent |
 | --- | --- | --- |

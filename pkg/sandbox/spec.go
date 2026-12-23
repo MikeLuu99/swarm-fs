@@ -98,32 +98,9 @@ type Policy struct {
 // Prepare authorizes an agent and allocates a fresh workspace and output. The
 // caller owns retention of the returned run directory, including on Run failure.
 func (p Policy) Prepare(agent string, command []string) (Spec, string, error) {
-	s := Spec{RuntimeRoot: p.RuntimeRoot, Identity: p.Identity, Limits: p.Limits,
-		Command: append([]string(nil), command...), Network: NetworkDisabled}
-	var err error
-	s.Mounts, err = p.resolveGrants(agent)
+	s, err := p.PrepareWorker(agent, command)
 	if err != nil {
 		return Spec{}, "", err
-	}
-	// Validate grants before creating persistent run state.
-	if err := s.validate(false); err != nil {
-		return Spec{}, "", err
-	}
-	if p.StateRoot != "" {
-		state := filepath.Join(p.StateRoot, agent)
-		if err := os.Mkdir(state, 0700); err != nil && !os.IsExist(err) {
-			return Spec{}, "", err
-		}
-		if err := realDirectory(state); err != nil {
-			return Spec{}, "", err
-		}
-		if err := privateStateDirectory(state); err != nil {
-			return Spec{}, "", err
-		}
-		s.Mounts = append(s.Mounts, Mount{Source: state, Target: "/project/state", Writable: true})
-		if err := s.validate(false); err != nil {
-			return Spec{}, "", err
-		}
 	}
 	run, err := os.MkdirTemp(p.RunsRoot, "run-")
 	if err != nil {
@@ -137,6 +114,40 @@ func (p Policy) Prepare(agent string, command []string) (Spec, string, error) {
 		s.Mounts = append(s.Mounts, Mount{Source: source, Target: target, Writable: true})
 	}
 	return s, run, nil
+}
+
+// PrepareWorker authorizes a filesystem worker that serves caller-owned
+// streams. The worker receives the agent's grants, private state, identity and
+// limits, but no run directory: /work and /output stay empty and read-only.
+func (p Policy) PrepareWorker(agent string, command []string) (Spec, error) {
+	s := Spec{RuntimeRoot: p.RuntimeRoot, Identity: p.Identity, Limits: p.Limits,
+		Command: append([]string(nil), command...), Network: NetworkDisabled}
+	var err error
+	s.Mounts, err = p.resolveGrants(agent)
+	if err != nil {
+		return Spec{}, err
+	}
+	// Validate grants before touching persistent state.
+	if err := s.validate(false); err != nil {
+		return Spec{}, err
+	}
+	if p.StateRoot != "" {
+		state := filepath.Join(p.StateRoot, agent)
+		if err := os.Mkdir(state, 0700); err != nil && !os.IsExist(err) {
+			return Spec{}, err
+		}
+		if err := realDirectory(state); err != nil {
+			return Spec{}, err
+		}
+		if err := privateStateDirectory(state); err != nil {
+			return Spec{}, err
+		}
+		s.Mounts = append(s.Mounts, Mount{Source: state, Target: "/project/state", Writable: true})
+		if err := s.validate(false); err != nil {
+			return Spec{}, err
+		}
+	}
+	return s, nil
 }
 
 // ResolveProjectFile maps a canonical logical file path to its project-relative

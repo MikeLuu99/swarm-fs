@@ -43,17 +43,26 @@ func (r RunnerConfig) Validate() error {
 }
 
 func (r RunnerConfig) Run(ctx context.Context, s Spec, stdout, stderr io.Writer) error {
-	return r.RunWithInput(ctx, s, nil, stdout, stderr)
-}
-
-func (r RunnerConfig) RunWithInput(ctx context.Context, s Spec, stdin io.Reader, stdout, stderr io.Writer) error {
 	if err := r.Validate(); err != nil {
 		return err
 	}
 	if r.Type == "gvisor" {
-		return (GVisorRunner{Executable: r.Executable, CgroupParent: r.CgroupParent}).RunWithInput(ctx, s, stdin, stdout, stderr)
+		return (GVisorRunner{Executable: r.Executable, CgroupParent: r.CgroupParent}).Run(ctx, s, stdout, stderr)
 	}
-	return (BubblewrapRunner{Executable: r.Executable, CgroupParent: r.CgroupParent}).RunWithInput(ctx, s, stdin, stdout, stderr)
+	return (BubblewrapRunner{Executable: r.Executable, CgroupParent: r.CgroupParent}).Run(ctx, s, stdout, stderr)
+}
+
+// RunWorker starts a filesystem worker whose input and output are the caller's
+// protocol streams. A worker keeps the task grants, identity, and limits but
+// has no private /work and /output run directories.
+func (r RunnerConfig) RunWorker(ctx context.Context, s Spec, in io.Reader, out, stderr io.Writer) error {
+	if err := r.Validate(); err != nil {
+		return err
+	}
+	if r.Type == "gvisor" {
+		return (GVisorRunner{Executable: r.Executable, CgroupParent: r.CgroupParent}).RunWorker(ctx, s, in, out, stderr)
+	}
+	return (BubblewrapRunner{Executable: r.Executable, CgroupParent: r.CgroupParent}).RunWorker(ctx, s, in, out, stderr)
 }
 
 // GVisorRunner uses runsc's OCI interface with the systrap platform. Limits

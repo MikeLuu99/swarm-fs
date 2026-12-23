@@ -34,6 +34,7 @@ Keep the private host key readable only by the service account. Distribute its `
 | `WorkerExecutable` | Executable **inside the sandbox runtime**, normally `/usr/local/bin/anton-fs` |
 | `MaxSessionSeconds` | Maximum connection lifetime, from 1 to 86400 seconds |
 | `MaxConnections` | Maximum concurrent SSH connections, including handshakes |
+| `RunRetentionSeconds` | Optional. Removes finished native run directories older than this age; must exceed `MaxSessionSeconds`. Omit to retain every run. |
 | `Runner` | Runner type, trusted executable, and delegated cgroup parent |
 | `Users` | Approved public keys and project-to-role memberships |
 | `Projects` | Worker paths, runtime, resource limits, and role grants for each project |

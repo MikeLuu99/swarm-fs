@@ -29,11 +29,12 @@ All configuration is administrator-owned. Tasks and clients cannot supply roles,
 | `WorkerExecutable` | Executable **inside the sandbox runtime** that supplies the SFTP worker, normally `/usr/local/bin/anton-fs`. |
 | `MaxSessionSeconds` | Maximum connection lifetime, from 1 to 86400 seconds. |
 | `MaxConnections` | Maximum concurrent SSH connections, including handshakes. Applied at startup. |
+| `RunRetentionSeconds` | Optional age at which the gateway removes finished native run directories from each project's `RunsRoot`. Must exceed `MaxSessionSeconds`. Omit or use `0` to retain every run. Checked at startup and once a minute. |
 | `Runner` | Runner type, trusted executable, and delegated cgroup parent. |
 | `BoardEnabled` | Optional boolean. `false` disables board forwarding and skips the bundled service on the next worker start; history is retained. |
 | `BoardServiceSocket` | Optional private board endpoint, default `/run/anton-fs/board.sock`; excluded from filesystem authorization revisions. |
 | `Board` | Legacy bundled storage settings (`Directory`, `Namespace`), owned by the independent service. See [board deployment](/swarm-fs/agents/board/). |
-| `Execution` | Optional native execution with explicit `Projects` and `MaxSeconds` and `MaxConcurrent` within gateway limits. `Roles` can restrict execution to selected roles per project. Requires gVisor. See [remote execution](/swarm-fs/agents/client/). |
+| `Execution` | Optional native execution with explicit `Projects` and `MaxSeconds` and `MaxConcurrent` within gateway limits. `Roles` can restrict execution to selected roles per project. `MaxRunBytes` optionally stops an execution whose `/work` and `/output` grow past this size. Requires gVisor. See [remote execution](/swarm-fs/agents/client/). |
 | `Publish` | Optional versioned artifacts with a private `Directory` and explicit `Projects`. |
 | `Users` | Approved public keys and project-to-role memberships. |
 | `Projects` | Worker paths, runtime, resource limits, and role grants for each project. |
@@ -48,7 +49,7 @@ All configuration is administrator-owned. Tasks and clients cannot supply roles,
 | Project field | Meaning |
 | --- | --- |
 | `Root` | Existing subdirectory of the JuiceFS mount. Never the volume root. |
-| `RunsRoot` | Existing directory for private run directories, separate from `Root`. |
+| `RunsRoot` | Existing directory for private run directories, separate from `Root`. Only native executions create run directories here; file sessions do not. |
 | `RuntimeRoot` | Trusted prepared root filesystem. New hosted images use `/srv/agent-runtime` with Bash/Python; see [CPU runtimes](/swarm-fs/agents/runtimes/). |
 | `StateRoot` | Optional persistent private per-identity state, separate from data, runs, and runtime. |
 | `Identity` | `UID` and `GID` mapped inside the sandbox. |
@@ -63,7 +64,7 @@ All configuration is administrator-owned. Tasks and clients cannot supply roles,
 | `Target` | Sandbox target, under `/memory`, `/inputs`, or `/project`. |
 | `Writable` | When true, grant read/write access. Otherwise, grant read-only access. Omit for read-only. |
 
-The gateway rejects conflicting or overlapping grants. `/memory` and `/inputs` are always read-only. The controller creates `/work` and `/output` unique and writable for each run.
+The gateway rejects conflicting or overlapping grants. `/memory` and `/inputs` are always read-only. The controller creates `/work` and `/output` unique and writable for each native run.
 
 Projects can share ordinary data directories and a trusted runtime. Give each
 project separate run and private state directories. A grant may not overlap any

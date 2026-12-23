@@ -28,11 +28,15 @@ import (
 func TestExecutionConfiguration(t *testing.T) {
 	base := Config{Listen: "127.0.0.1:2222", HostKeyFile: "/host", WorkerExecutable: "/worker", MaxConnections: 4, MaxSessionSeconds: 60,
 		Runner: sandbox.RunnerConfig{Type: "gvisor", Executable: "/runsc", CgroupParent: "/sys/fs/cgroup"}, Projects: map[string]sandbox.Policy{"acme": {}}}
-	for _, mode := range []string{"valid", "bubblewrap", "lifetime", "concurrency", "missing project", "duplicate"} {
+	for _, mode := range []string{"valid", "disk limit", "bubblewrap", "lifetime", "concurrency", "missing project", "duplicate", "negative disk limit"} {
 		t.Run(mode, func(t *testing.T) {
 			cfg := base
 			cfg.Execution = &ExecutionConfig{Projects: []string{"acme"}, MaxSeconds: 30, MaxConcurrent: 2}
 			switch mode {
+			case "disk limit":
+				cfg.Execution.MaxRunBytes = 1 << 30
+			case "negative disk limit":
+				cfg.Execution.MaxRunBytes = -1
 			case "bubblewrap":
 				cfg.Runner.Type = "bubblewrap"
 			case "lifetime":
@@ -49,7 +53,7 @@ func TestExecutionConfiguration(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err = DecodeConfig(data)
-			if (err == nil) != (mode == "valid") {
+			if (err == nil) != (mode == "valid" || mode == "disk limit") {
 				t.Fatalf("validation: %v", err)
 			}
 		})

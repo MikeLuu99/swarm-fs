@@ -33,17 +33,22 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func (r BubblewrapRunner) Run(ctx context.Context, s Spec, stdout, stderr io.Writer) (err error) {
-	return r.RunWithInput(ctx, s, nil, stdout, stderr)
+func (r BubblewrapRunner) Run(ctx context.Context, s Spec, stdout, stderr io.Writer) error {
+	return r.launch(ctx, s, nil, stdout, stderr, true)
 }
 
-// RunWithInput connects an explicit protocol stream to task stdin. It does not
-// inherit the controller's stdin, terminal, environment, or extra descriptors.
-func (r BubblewrapRunner) RunWithInput(ctx context.Context, s Spec, stdin io.Reader, stdout, stderr io.Writer) error {
+func (r BubblewrapRunner) RunWorker(ctx context.Context, s Spec, stdin io.Reader, stdout, stderr io.Writer) error {
+	return r.launch(ctx, s, stdin, stdout, stderr, false)
+}
+
+// launch runs a task, or a worker that serves an explicit protocol stream on
+// task stdin. Neither inherits the controller's stdin, terminal, environment,
+// or extra descriptors.
+func (r BubblewrapRunner) launch(ctx context.Context, s Spec, stdin io.Reader, stdout, stderr io.Writer, task bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := s.validate(true); err != nil {
+	if err := s.validate(task); err != nil {
 		return err
 	}
 	if !filepath.IsAbs(r.Executable) {

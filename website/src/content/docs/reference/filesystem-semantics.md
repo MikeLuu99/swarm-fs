@@ -45,7 +45,7 @@ Directory creation uses the worker's default mode. The client disables metadata 
 
 Directory grants expose all objects within them. Keep service sockets, device nodes, and hard links to private data out of granted trees. A network namespace does not prevent communication through an exposed filesystem socket.
 
-Disk usage and captured output storage need controller-side quotas. cgroups limit CPU, memory, and process counts, not persistent JuiceFS capacity. The controller owns retention of run directories.
+cgroups limit CPU, memory, and process counts, not persistent JuiceFS capacity. The gateway measures each native run's `/work` and `/output` and stops the run when it passes `Execution.MaxRunBytes`; writes to granted project directories are limited only by the volume's capacity. `RunRetentionSeconds` removes finished run directories. See [remote execution](/swarm-fs/agents/client/#run-retention-and-disk-limit).
 
 :::note
 For plugins that need richer filesystem behavior, a direct JuiceFS mount by a trusted process is outside this SFTP view and outside the role grants. Authorize such access separately.

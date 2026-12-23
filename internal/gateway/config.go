@@ -24,11 +24,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/MikeLuu99/swarm-fs/internal/boardconfig"
 	"github.com/MikeLuu99/swarm-fs/internal/boardrpc"
@@ -43,20 +45,23 @@ var identifier = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 // Config is administrator-owned. User project memberships select roles from
 // Projects; a remote client never supplies a Policy, role, or host path.
 type Config struct {
-	Listen             string
-	HostKeyFile        string
-	WorkerExecutable   string
-	MaxSessionSeconds  int
-	MaxConnections     int
-	Runner             sandbox.RunnerConfig
-	Users              map[string]User
-	Projects           map[string]sandbox.Policy
-	BoardEnabled       *bool               `json:",omitempty"`
-	BoardServiceSocket string              `json:",omitempty"`
-	Board              *boardconfig.Config `json:",omitempty"`
-	Execution          *ExecutionConfig    `json:",omitempty"`
-	Publish            *PublishConfig      `json:",omitempty"`
-	Trace              *TraceConfig        `json:",omitempty"`
+	Listen            string
+	HostKeyFile       string
+	WorkerExecutable  string
+	MaxSessionSeconds int
+	MaxConnections    int
+	// RunRetentionSeconds removes finished native run directories once they
+	// are older than this many seconds. Zero retains every run.
+	RunRetentionSeconds int `json:",omitempty"`
+	Runner              sandbox.RunnerConfig
+	Users               map[string]User
+	Projects            map[string]sandbox.Policy
+	BoardEnabled        *bool               `json:",omitempty"`
+	BoardServiceSocket  string              `json:",omitempty"`
+	Board               *boardconfig.Config `json:",omitempty"`
+	Execution           *ExecutionConfig    `json:",omitempty"`
+	Publish             *PublishConfig      `json:",omitempty"`
+	Trace               *TraceConfig        `json:",omitempty"`
 }
 
 // ExecutionConfig explicitly enables native code for members of named projects.
@@ -67,6 +72,9 @@ type ExecutionConfig struct {
 	MaxSeconds    int
 	MaxConcurrent int
 	Roles         map[string][]string `json:",omitempty"`
+	// MaxRunBytes stops an execution whose /work and /output exceed this many
+	// bytes. Zero applies no disk limit.
+	MaxRunBytes int64 `json:",omitempty"`
 }
 
 type User = identity.User
@@ -130,9 +138,18 @@ func (cfg *Config) Validate() error {
 	if cfg.Listen == "" || cfg.MaxSessionSeconds < 1 || cfg.MaxSessionSeconds > 86400 || cfg.MaxConnections < 1 || cfg.MaxConnections > 4096 {
 		return fmt.Errorf("listen address, session lifetime (1..86400 seconds), and connection limit (1..4096) required")
 	}
+	if int64(cfg.RunRetentionSeconds) > math.MaxInt64/int64(time.Second) {
+		return fmt.Errorf("run retention exceeds the supported duration")
+	}
+	if cfg.RunRetentionSeconds < 0 || cfg.RunRetentionSeconds > 0 && cfg.RunRetentionSeconds <= cfg.MaxSessionSeconds {
+		return fmt.Errorf("run retention must exceed the session lifetime; use 0 to retain every run")
+	}
 	if e := cfg.Execution; e != nil {
 		if cfg.Runner.Type != "gvisor" || e.MaxSeconds < 1 || e.MaxSeconds > cfg.MaxSessionSeconds || e.MaxConcurrent < 1 || e.MaxConcurrent > cfg.MaxConnections || len(e.Projects) == 0 {
 			return fmt.Errorf("execution requires gvisor, a session-bounded duration, concurrency within the connection limit, and explicit projects")
+		}
+		if e.MaxRunBytes < 0 {
+			return fmt.Errorf("execution disk limit cannot be negative")
 		}
 		seen := map[string]bool{}
 		for _, project := range e.Projects {

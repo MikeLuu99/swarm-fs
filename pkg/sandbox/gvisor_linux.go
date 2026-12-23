@@ -34,14 +34,18 @@ import (
 )
 
 func (r GVisorRunner) Run(ctx context.Context, s Spec, stdout, stderr io.Writer) error {
-	return r.RunWithInput(ctx, s, nil, stdout, stderr)
+	return r.launch(ctx, s, nil, stdout, stderr, true)
 }
 
-func (r GVisorRunner) RunWithInput(ctx context.Context, s Spec, stdin io.Reader, stdout, stderr io.Writer) error {
+func (r GVisorRunner) RunWorker(ctx context.Context, s Spec, stdin io.Reader, stdout, stderr io.Writer) error {
+	return r.launch(ctx, s, stdin, stdout, stderr, false)
+}
+
+func (r GVisorRunner) launch(ctx context.Context, s Spec, stdin io.Reader, stdout, stderr io.Writer, task bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := s.validate(true); err != nil {
+	if err := s.validate(task); err != nil {
 		return err
 	}
 	if !filepath.IsAbs(r.Executable) {

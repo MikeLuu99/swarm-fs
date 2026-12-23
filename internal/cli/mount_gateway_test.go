@@ -548,8 +548,40 @@ func TestMountClientBackendSelection(t *testing.T) {
 	}
 }
 
+// File sessions never receive /work and /output, so preparing one must not
+// leave a run directory behind when the worker starts or fails.
+func TestFileSessionsDoNotAllocateRunDirectories(t *testing.T) {
+	f := newGatewayFixture(t)
+	// Let the gateway finish preparing the worker view before the runner fails.
+	for _, dir := range []string{"proc", "dev", "tmp", "work", "output", "project/frontend"} {
+		if err := os.MkdirAll(filepath.Join(f.config.Projects["acme"].RuntimeRoot, dir), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.start(t)
+	client, err := f.dial("alice+acme", f.alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close() }()
+	session, err := client.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = session.Close() }()
+	if err := session.RequestSubsystem("sftp"); err != nil {
+		t.Fatalf("SFTP subsystem was not admitted: %v", err)
+	}
+	if err := session.Wait(); err == nil {
+		t.Fatal("file session succeeded without a worker executable")
+	}
+	if runs, err := os.ReadDir(f.config.Projects["acme"].RunsRoot); err != nil || len(runs) != 0 {
+		t.Fatalf("file session allocated a run directory: %v %v", runs, err)
+	}
+}
+
 func TestGatewayConfigurationRejectsInvalidAccess(t *testing.T) {
-	for _, change := range []string{"unknown role", "unknown project", "empty keys", "key options", "client-selected agents", "unbounded session", "unbounded connections", "unknown runner", "relative runner"} {
+	for _, change := range []string{"unknown role", "unknown project", "empty keys", "key options", "client-selected agents", "unbounded session", "unbounded connections", "unknown runner", "relative runner", "retention within session", "negative retention"} {
 		t.Run(change, func(t *testing.T) {
 			f := newGatewayFixture(t)
 			u := f.config.Users["alice"]
@@ -574,6 +606,10 @@ func TestGatewayConfigurationRejectsInvalidAccess(t *testing.T) {
 				f.config.MaxSessionSeconds = 0
 			case "unbounded connections":
 				f.config.MaxConnections = 0
+			case "retention within session":
+				f.config.RunRetentionSeconds = f.config.MaxSessionSeconds
+			case "negative retention":
+				f.config.RunRetentionSeconds = -1
 			}
 			f.config.Users["alice"] = u
 			f.save(t)

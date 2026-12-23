@@ -30,6 +30,7 @@ fuzz() {
 fuzz ./pkg/sandbox FuzzPolicyGrantAuthority 15s
 fuzz ./internal/fileworker FuzzSFTPGrantConfinement 15s
 fuzz ./internal/gateway FuzzProjectGrantIsolation 15s
+fuzz ./internal/gateway FuzzRunRetention 200x
 fuzz ./internal/publishstore FuzzPublishHistory 100x
 fuzz ./internal/cli FuzzVerifiedExperimentTransfer 10s
 fuzz ./internal/cli FuzzRunManifestDiff 10s
@@ -82,3 +83,5 @@ check_model Telemetry TelemetryHiddenTask TaskVisibility
 check_model Telemetry TelemetryFixture TrainingProvenance
 check_model TraceReply TraceReply
 check_model TraceReply TraceReplyBlocking ReplyIndependent
+check_model RunRetention RunRetention
+check_model RunRetention RunRetentionNoActiveGuard RunPreserved
