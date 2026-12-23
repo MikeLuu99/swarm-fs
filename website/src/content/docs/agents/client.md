@@ -115,6 +115,7 @@ can add this top-level setting to a gateway configuration:
   "Roles": {"acme": ["trainer"]},
   "MaxSeconds": 300,
   "MaxConcurrent": 2,
+  "MaxConcurrentPerProject": 1,
   "MaxRunBytes": 1073741824
 }
 ```
@@ -123,7 +124,11 @@ Execution is disabled when `Execution` is absent. Members of a listed project
 can execute with their own grants. The optional `Roles` map requires membership
 in at least one listed role for each project it names. `Runner.Type` must be
 `gvisor`; the duration must fit `MaxSessionSeconds`, and concurrency must fit
-`MaxConnections`. This does not convert an existing Bubblewrap worker or change
+`MaxConnections`. `MaxConcurrent` caps running executions across all projects.
+The optional `MaxConcurrentPerProject` also caps them per project, so one busy
+project cannot use all of that capacity. When a request finds either cap
+reached, the gateway answers `busy` without queuing the request. This does not
+convert an existing Bubblewrap worker or change
 live configuration automatically. The dashboard does not edit this setting.
 
 ```sh
