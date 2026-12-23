@@ -21,6 +21,7 @@ package protocol
 type RunRequest struct {
 	Command        []string
 	TimeoutSeconds int
+	Trace          *TraceLink `json:",omitempty"`
 }
 
 const MaxOutputBytes = 1 << 20

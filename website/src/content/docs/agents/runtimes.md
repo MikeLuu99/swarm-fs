@@ -193,6 +193,63 @@ and compare its digest. If publishing returns a conflict, inspect the current
 pointer before deciding whether to update it. Use the message board or your
 usual communication channel to share the pointer and its version.
 
+## Run on another machine
+
+A worker with the swarm-fs CLI and its own approved SSH profile can stage
+pinned inputs in local scratch. The worker's environment starts the trainer
+and supplies its dependencies. Grant workers read access to the inputs and
+give only checkpoint writers write access to the run directory.
+
+Create a run with a JSON array of named input files. Names are relative to
+the worker's staging directory. An input can include a precomputed
+`sha256`; otherwise, initialization calculates it through SFTP. Inputs
+specified by `--dataset` or `--lock` stage under their basenames.
+
+```sh
+cat > inputs.json <<'EOF'
+[
+  {"name":"data/shard-001.npz","path":"/datasets/shard-001.npz"},
+  {"name":"code/train.py","path":"/code/train.py"}
+]
+EOF
+
+run=/experiments/gpu-01
+swarm-fs experiment init --inputs inputs.json --lock /code/requirements.lock \
+  --checkpoint latest.json ml-project "$run"
+swarm-fs experiment stage --profile worker.json --to ./scratch ml-project "$run"
+```
+
+Staging checks the worker's read access and verifies each file before making
+it visible locally. On retry, it reuses files whose bytes match the
+manifest. Choose a fresh destination if an existing file has different
+bytes. A failed batch can leave the files it already verified available for
+the next attempt.
+
+With [versioned publishing enabled](https://github.com/MikeLuu99/swarm-fs/blob/main/docs/publish.md),
+save a complete local checkpoint and restore it on another worker:
+
+```sh
+swarm-fs experiment save --profile worker.json --file ./scratch/step-100.npz \
+  --expect 0 --request-id step-100 ml-project "$run"
+swarm-fs experiment restore --profile replacement.json --to ./step-100.npz \
+  ml-project "$run"
+```
+
+`save` streams the checkpoint into the run's `.checkpoints` directory and
+verifies its contents before committing the small pointer at `latest.json`.
+Only one save can advance an expected version. Retry an uncertain save with
+the same file contents, expected version, and request ID. A verified blob
+uploaded before a failed pointer commit can be reused by a retry.
+
+`restore` verifies the chosen checkpoint before exposing it on local disk.
+Use `--version N` to restore a prior version. It prints the published event
+as JSON, which includes the version to use as `--expect` on the next save.
+Restart training with the application's resume option and the restored
+local file.
+
+Use [`swarm-fs diff`](/swarm-fs/reference/cli/#compare-runs) to see which
+recorded inputs and settings changed between two runs.
+
 ## Validate locally or against the dev filesystem
 
 ```sh

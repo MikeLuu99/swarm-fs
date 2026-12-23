@@ -51,7 +51,7 @@ jobs:
       - run: make test vet build test-deploy
       - name: Validate generated Docker Compose configuration
         if: runner.os == 'Linux'
-        run: go test . -run '^TestLocalHostComposeAndGeneratedIdentity$' -count=1
+        run: go test ./internal/cli -run '^TestLocalHostComposeAndGeneratedIdentity$' -count=1
         env:
           ANTONFS_TEST_COMPOSE: '1'
 

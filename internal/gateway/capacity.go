@@ -46,6 +46,9 @@ func (s *executionSlots) release(project string) {
 	defer s.Unlock()
 	s.active--
 	s.projects[project]--
+	if s.projects[project] == 0 {
+		delete(s.projects, project)
+	}
 }
 
 // identitySlots counts authenticated connections per identity. A zero maximum

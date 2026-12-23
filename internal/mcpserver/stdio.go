@@ -20,6 +20,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -29,6 +31,20 @@ import (
 func Serve(ctx context.Context, backend Backend, options Options, input io.ReadCloser, output io.WriteCloser) error {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(context.Canceled)
+	if options.TraceRun != "" && options.Trace != nil {
+		// EOF cancels tools immediately. Give any completed calls a bounded
+		// chance to reach the local spool before the adapter exits.
+		traceCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
+		defer stop()
+		options.observer = traceObserver(traceCtx, options)
+		defer func() {
+			drain, cancel := context.WithTimeout(traceCtx, 2*time.Second)
+			defer cancel()
+			if err := options.observer.Wait(drain); err != nil {
+				log.Printf("telemetry observations still pending at shutdown: %v", err)
+			}
+		}()
+	}
 	server, err := New(ctx, backend, options)
 	if err != nil {
 		return err

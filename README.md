@@ -20,6 +20,8 @@ This project started with the purpose of serving my personal as well as the publ
 - **Mount-free tools:** CLI, Go client and stdio MCP with separate file, board,
   and execution tool groups.
 - **Optional publishing:** version-checked artifact commits and attributed history.
+- **Optional Telemetry and Trace:** shared task timelines, observed model turns, durable
+  outcome replay, and validated training rows. [Telemetry and Trace guide](https://mikeluu99.github.io/swarm-fs/agents/traces/)
 - **CPU execution:** prepared Bash/Python runtimes with optional locked dependencies.
 - **Stateful agents:** private `/state` directories that persist across sessions,
   plus an optional independent message board service backed by local SQLite.

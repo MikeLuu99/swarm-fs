@@ -63,6 +63,9 @@ The job needs no storage credentials.
   and the resulting file contents.
 - The gateway test checks cross-project grant isolation. The publish test
   compares generated writes, retries, and revocations with a reference history.
+- The experiment transfer test varies complete, interrupted, oversized, and
+  changed byte streams. It checks that only verified files become visible,
+  valid retries succeed, and a conflict preserves an existing file.
 
 The portable SFTP fixture checks path authorization. Read-only bind mounts are
 enforced by the Linux runner and exercised by `make test-linux`, which also
@@ -100,3 +103,78 @@ Native execution still relies on watcher cancellation for already-running code.
 TLC explores this finite model. The Go and Linux integration tests exercise the
 implementation. The model treats the policy read as the admission point and
 abstracts away path parsing, caches, runtime cleanup latency, and in-flight I/O.
+
+[`Experiment.tla`](../verification/Experiment.tla) models verified staging and
+checkpoint handoff with two workers, two payloads, and two pointer versions.
+It explores incomplete uploads, competing saves, disconnects, and fresh
+workspaces. TLC checks that a published pointer refers to a verified blob and
+that local files agree with their expected digests. The two negative
+configurations require counterexamples when the corresponding checksum
+guard is disabled. The existing publish model covers compare-and-swap and
+grant checks on the pointer itself. The Linux CPU training fixture exercises
+the CLI, including denied cached reads, stale saves, and restoration of both
+current and previous versions.
+
+`FuzzRunManifestDiff` checks that a manifest compared with itself yields no
+changes, reversing two manifests swaps sides and add/delete statuses, and
+input filters preserve only the selected subtree in sorted order.
+[`RunDiff.tla`](../verification/RunDiff.tla) models both manifest reads and
+the required source lookups in one authorization session. It checks that a
+diff emits changes only after every applicable request passes admission.
+The negative configuration permits reporting a modification after checking
+one source and must produce an authorization counterexample. The Linux CPU
+fixture runs both comparison directions against a reviewer who can read
+both manifests and only one source.
+
+## Telemetry and Trace contract
+
+The trace contract covers one episode with two concurrent tool attempts. A
+retry of event delivery keeps its original event ID. Repeating that event
+leaves history unchanged, even after sealing. Reusing its ID with other
+contents is rejected. A new tool attempt uses a new ID.
+
+Passive recording submits a start and outcome together after a tool or
+model call. Durable execution idempotency, when explicitly requested,
+persists a start before dispatch. The journal can still accept results
+for recorded starts while the agent is interrupted. A resumed run keeps
+earlier records. A completion marker seals an active episode once every
+recorded start has a matching result. The training export requires a sealed
+episode and grants to the trace and every referenced source. If any grant
+is lost between preflight and read admission, the export returns no records.
+
+The Go property tests under [`internal/trace`](../internal/trace) run the same
+generated sequences against the in-memory reference and the durable recorder.
+They cover event order, conflicting retries, recovery, sealing, and grant
+changes between export preflight and admission. A focused recorder test
+revokes a grant after payload loading and checks that the response is empty.
+
+[`Trace.tla`](../verification/Trace.tla) explores interleavings across two
+tool attempts and two protected sources. Its negative configurations must
+find a duplicate after retry, premature completion with an unresolved
+start, and an export admitted using stale grants. It also checks that
+earlier events and sealed histories stay immutable. The model abstracts
+away disk durability, context contents, and policy enforcement after a
+read has already been admitted.
+
+[`Telemetry.tla`](../verification/Telemetry.tla) models a queued completion
+whose acknowledgement can be lost, capture view changes, filtered task
+metadata, and training provenance. The negative configurations require
+counterexamples for a replay under the wrong view, an unauthorized task
+episode, and promotion of a fixture into a training dataset.
+`FuzzTraceQueueReplay` exercises the on-disk queue through a restart and
+lost acknowledgement. `FuzzTraceDatasetEligibility` varies provenance,
+schema completeness, fixture flags, and outcome order. Gateway tests
+cover reviewer revocation and replay of the trace for a real tool result
+after its first acknowledgement was lost.
+
+[`TraceReply.tla`](../verification/TraceReply.tla) checks that a completed
+call can reply with its original outcome while the recorder is queued,
+dropped, or committed. It also checks the atomicity of the pair and that
+observations require both gateway and run opt-in. The
+negative configuration requires the reply to wait for storage and must
+produce a counterexample. A gateway integration test holds the journal
+lock during a call. Another blocks delivery and loses the first receipt.
+Replay then commits one paired observation while the tool runs once.
+`FuzzTraceObservationCommit` checks atomic pairs under retries, denied
+sources, stale views, and malformed attempts. Storage tests cover inline
+and separate payloads and metadata-only reads.

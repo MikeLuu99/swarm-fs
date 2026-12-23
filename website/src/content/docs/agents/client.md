@@ -162,9 +162,15 @@ handles and already-read bytes cannot be retracted instantly.
 
 A command finishes before the RPC returns. Output is collected as text, bounded to
 1 MiB for each of stdout and stderr, and marked `Truncated` if necessary. Save
-large or binary artifacts in a granted directory. Nonzero execution returns an
-error and the result's output/status when available; the CLI exits with status 1
-for failure. Setup failures use generic RPC errors; captured stderr can include
+large or binary artifacts in a granted directory. When the command ran and
+exited with a nonzero status, the result keeps its output and the CLI exits with
+that same status, like a local command. Other failures return an error and make
+the CLI exit with status 1: a transport failure, rejected admission,
+cancellation, or a sandbox that could not run the command. The SDK and MCP
+tools report a nonzero guest exit as a failed execution with code
+`execution_failed`; read `ExitCode` in the result to tell it from a sandbox
+failure, which has no exit code. Setup failures use generic RPC
+errors; captured stderr can include
 runtime diagnostics. The trusted worker logs setup details and run directories.
 `RunID` identifies the retained run directory for administrator inspection.
 
@@ -180,15 +186,14 @@ the file tools) create no run directory.
   gateway removes `run-*` directories older than this age at startup and once a
   minute. It never removes a run that is still in use or any other entry in
   `RunsRoot`. Without this setting, run directories remain until an administrator
-  removes them. The setting must exceed `MaxSessionSeconds`, so an expired
-  directory always belongs to a finished run.
+  removes them. The setting must exceed `MaxSessionSeconds`. Give each gateway its own runs root
+  so one gateway cannot remove another gateway’s active runs.
 - `Execution.MaxRunBytes` limits the size of the files in one run's `/work` and
   `/output`. The gateway measures the run directory once a second outside the
   sandbox and stops an execution that passes the limit. The result reports
   `disk_limit_exceeded` with outcome `unknown`, because the command may already
-  have changed granted project files. A fast writer can pass the limit for up to
-  one measurement interval, and an unreadable run directory also stops the
-  execution. Symlinks are not followed or counted. Writes to granted project and
+  have changed granted project files. A fast writer can pass the limit between scans.
+  An unreadable run directory also stops the execution. Symlinks are not followed or counted. Writes to granted project and
   state directories are not part of this limit.
 
 Removed run data may remain in the JuiceFS trash until the volume's own trash

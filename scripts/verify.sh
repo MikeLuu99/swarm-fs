@@ -30,7 +30,16 @@ fuzz() {
 fuzz ./pkg/sandbox FuzzPolicyGrantAuthority 15s
 fuzz ./internal/fileworker FuzzSFTPGrantConfinement 15s
 fuzz ./internal/gateway FuzzProjectGrantIsolation 15s
+fuzz ./internal/gateway FuzzRunRetention 200x
+fuzz ./internal/gateway FuzzSharedCapacity 200x
 fuzz ./internal/publishstore FuzzPublishHistory 100x
+fuzz ./internal/cli FuzzVerifiedExperimentTransfer 10s
+fuzz ./internal/cli FuzzRunManifestDiff 10s
+fuzz ./internal/trace FuzzTraceEventDelivery 10s
+fuzz ./internal/trace FuzzTraceObservationCommit 10s
+fuzz ./internal/trace FuzzTraceExportAuthorization 10s
+fuzz ./pkg/telemetry FuzzTraceDatasetEligibility 8s
+fuzz ./pkg/telemetry FuzzTraceQueueReplay 10s
 
 cp verification/*.cfg verification/*.tla "$scratch/"
 cd "$scratch"
@@ -60,3 +69,23 @@ check_model RBAC RBACPollingOnly WithinCurrentPolicy
 check_model Publish Publish
 check_model Publish PublishNoCAS VersionChain
 check_model Publish PublishNoGrant AuthorizedAtCommit
+check_model Experiment Experiment
+check_model Experiment ExperimentNoStageDigest VerifiedLocal
+check_model Experiment ExperimentNoUploadDigest CheckpointBytes
+check_model RunDiff RunDiff
+check_model RunDiff RunDiffOneSource AuthorizedDiff
+check_model Trace Trace
+check_model Trace TraceDuplicate UniqueEvents
+check_model Trace TraceEarlyComplete CompleteCoverage
+check_model Trace TraceStaleExport AuthorizedExport
+check_model Telemetry Telemetry
+check_model Telemetry TelemetryStaleView CaptureView
+check_model Telemetry TelemetryHiddenTask TaskVisibility
+check_model Telemetry TelemetryFixture TrainingProvenance
+check_model TraceReply TraceReply
+check_model TraceReply TraceReplyBlocking ReplyIndependent
+check_model RunRetention RunRetention
+check_model RunRetention RunRetentionNoActiveGuard RunPreserved
+check_model SharedCapacity SharedCapacity
+check_model SharedCapacity SharedCapacityGlobalOnly
+check_model SharedCapacity SharedCapacityNoGroupGuard WithinGroupCap

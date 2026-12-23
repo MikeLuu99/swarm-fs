@@ -123,3 +123,52 @@ func TestIdentityConnectionSlots(t *testing.T) {
 		t.Fatalf("released identities remain counted: %v", slots.active)
 	}
 }
+
+func FuzzSharedCapacity(f *testing.F) {
+	f.Add([]byte{0, 0, 0, 1, 1, 2, 3, 0}, true)
+	f.Add([]byte{1, 1, 1, 1, 3, 0}, false)
+	f.Fuzz(func(t *testing.T, operations []byte, capEnabled bool) {
+		const totalLimit = 3
+		groupLimit := 0
+		if capEnabled {
+			groupLimit = 2
+		}
+		var runs executionSlots
+		var connections identitySlots
+		var running, connected [2]int
+		names := [2]string{"first", "second"}
+		for _, operation := range operations[:min(len(operations), 128)] {
+			group := int(operation & 1)
+			name := names[group]
+			if operation&2 != 0 {
+				if running[group] > 0 {
+					runs.release(name)
+					running[group]--
+				}
+				if connected[group] > 0 {
+					connections.release(name)
+					connected[group]--
+				}
+			} else {
+				wantRun := running[0]+running[1] < totalLimit && (groupLimit == 0 || running[group] < groupLimit)
+				if runs.acquire(name, totalLimit, groupLimit) != wantRun {
+					t.Fatalf("execution admission for %s with counts %v", name, running)
+				}
+				if wantRun {
+					running[group]++
+				}
+				wantConnection := groupLimit == 0 || connected[group] < groupLimit
+				if connections.acquire(name, groupLimit) != wantConnection {
+					t.Fatalf("connection admission for %s with counts %v", name, connected)
+				}
+				if wantConnection {
+					connected[group]++
+				}
+			}
+			if runs.active != running[0]+running[1] || runs.projects[name] != running[group] ||
+				connections.active[name] != connected[group] {
+				t.Fatal("capacity accounting differs from admitted operations")
+			}
+		}
+	})
+}

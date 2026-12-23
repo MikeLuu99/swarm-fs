@@ -195,3 +195,35 @@ func TestDecodeRequestByteLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestRepeatedReadsDoNotWrite(t *testing.T) {
+	s, _ := testStore(t)
+	alice := Actor{Name: "alice", Kind: "identity"}
+	changes := func() int {
+		t.Helper()
+		var total int
+		if err := s.db.QueryRow("SELECT total_changes()").Scan(&total); err != nil {
+			t.Fatal(err)
+		}
+		return total
+	}
+	// A fresh project still gets its default channel, without a post.
+	before := changes()
+	state, err := s.Handle(t.Context(), "fresh", alice, Request{Action: "state"})
+	if err != nil || len(state.Channels) != 1 || state.Channels[0].Name != "general" {
+		t.Fatalf("fresh project: %+v %v", state, err)
+	}
+	if first := changes(); first != before+1 {
+		t.Fatalf("fresh project made %d changes, want one inserted channel", first-before)
+	}
+	for range 5 {
+		for _, action := range []string{"messages", "channels", "state"} {
+			if _, err := s.Handle(t.Context(), "fresh", alice, Request{Action: action}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if repeated := changes(); repeated != before+1 {
+		t.Fatalf("repeated reads made %d changes, want none", repeated-before-1)
+	}
+}
