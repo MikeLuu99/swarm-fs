@@ -22,6 +22,7 @@ package client
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -56,6 +57,36 @@ type BoardRequest = protocol.BoardRequest
 type BoardResponse = protocol.BoardResponse
 type RunRequest = protocol.RunRequest
 type RunResult = protocol.RunResult
+
+type traceContextKey struct{}
+
+// WithTrace correlates native calls with an existing trace episode.
+func WithTrace(ctx context.Context, link protocol.TraceLink) context.Context {
+	return context.WithValue(ctx, traceContextKey{}, link)
+}
+
+func (c *Client) Trace(ctx context.Context, request protocol.TraceRequest) (protocol.TraceResponse, error) {
+	var response protocol.TraceResponse
+	if err := request.Validate(); err != nil {
+		return response, err
+	}
+	_, err := c.rpc(ctx, "trace", request, &response)
+	if err == nil && response.Error != "" {
+		err = &TraceError{Code: response.Error}
+	}
+	return response, err
+}
+
+type TraceError struct{ Code string }
+
+func (e *TraceError) Error() string { return "trace: " + e.Code }
+
+// TraceScope binds a private replay queue to one pinned server and principal.
+func (c *Client) TraceScope() string {
+	cfg := c.config
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(cfg.Server+"\x00"+cfg.User+"\x00"+
+		cfg.Project+"\x00"+ssh.FingerprintSHA256(cfg.HostKey))))
+}
 
 var identifier = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 
@@ -259,7 +290,11 @@ func (c *Client) rpc(ctx context.Context, command string, request, response any)
 	if err != nil {
 		return false, err
 	}
-	if len(data) > protocol.MaxBoardRequestBytes {
+	limit := protocol.MaxBoardRequestBytes
+	if command == "trace" {
+		limit = protocol.MaxTraceRequestBytes
+	}
+	if len(data) > limit {
 		return false, fmt.Errorf("RPC request exceeds limit")
 	}
 	err = c.withSSH(ctx, func(remote *ssh.Client) error {
@@ -298,6 +333,9 @@ func (c *Client) Board(ctx context.Context, request BoardRequest) (BoardResponse
 // retry, detached job, or queue: after a transport failure side effects may have
 // committed. The server must explicitly enable execution for this project.
 func (c *Client) Run(ctx context.Context, request RunRequest) (RunResult, error) {
+	if link, ok := ctx.Value(traceContextKey{}).(protocol.TraceLink); ok && request.Trace == nil {
+		request.Trace = &link
+	}
 	var response RunResult
 	dispatched, err := c.rpc(ctx, "run", request, &response)
 	if response.Error != "" {

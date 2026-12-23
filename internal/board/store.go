@@ -257,8 +257,19 @@ func (s *Store) Handle(ctx context.Context, project string, actor Actor, r Reque
 	}
 }
 
+// ensureGeneral creates the default channel for a project that does not have
+// it yet. Reads and wait polls repeat for the same project, so an existing
+// channel must cost one lookup and no write.
 func (s *Store) ensureGeneral(ctx context.Context, project string) error {
-	_, err := s.db.ExecContext(ctx, "INSERT INTO channels VALUES(?,?, 'general','Shared updates for this project.','system',?) ON CONFLICT(namespace,project,name) DO NOTHING", s.namespace, project, time.Now().UTC().Format(time.RFC3339Nano))
+	var exists int
+	err := s.db.QueryRowContext(ctx, "SELECT 1 FROM channels WHERE namespace=? AND project=? AND name='general'", s.namespace, project).Scan(&exists)
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, "INSERT INTO channels VALUES(?,?, 'general','Shared updates for this project.','system',?) ON CONFLICT(namespace,project,name) DO NOTHING", s.namespace, project, time.Now().UTC().Format(time.RFC3339Nano))
 	return err
 }
 

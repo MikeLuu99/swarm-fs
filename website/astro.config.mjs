@@ -59,6 +59,7 @@ export default defineConfig({
 						{ slug: 'agents/mcp', label: 'Connect an MCP harness' },
 						{ slug: 'agents/runtimes', label: 'CPU runtimes and training' },
 						{ slug: 'agents/stateful', label: 'Persistent agent state' },
+						{ slug: 'agents/traces', label: 'Telemetry and Trace' },
 						{ slug: 'agents/board', label: 'Optional message board' },
 						{ slug: 'agents/validation', label: 'Collaboration validation' },
 						{ slug: 'agents/sandbox', label: 'Sandbox boundary' },

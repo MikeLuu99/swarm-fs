@@ -20,20 +20,50 @@ swarm-fs fs read-many [--profile FILE] [--max-bytes 65536] PROJECT PATH [PATH...
 swarm-fs fs write [--profile FILE] (--body TEXT | --body-file FILE) PROJECT PATH
 swarm-fs fs rename [--profile FILE] [--replace] PROJECT SOURCE DESTINATION
 swarm-fs publish put|get|history
-swarm-fs exec [--profile FILE] [--timeout 30s] [--json] PROJECT -- COMMAND [ARGS...]
-swarm-fs experiment init [--profile FILE] [OPTIONS] PROJECT RUN_DIRECTORY
-swarm-fs mcp [--profile FILE] [--tools GROUPS] PROJECT
+swarm-fs trace start|record|interrupt|resume|seal|show|export|dataset [OPTIONS] PROJECT RUN
+swarm-fs trace task [--json] PROJECT TASK
+swarm-fs trace flush [--spool DIR] PROJECT [RUN]
+swarm-fs exec [--profile FILE] [--timeout 30s] [--json] [--trace RUN [--trace-attempt ID]] PROJECT -- COMMAND [ARGS...]
+swarm-fs experiment init|stage|save|restore [OPTIONS] PROJECT RUN_DIRECTORY
+swarm-fs diff [--profile FILE] [--name-status | --json] PROJECT FROM_RUN TO_RUN [-- INPUT_PATH...]
+swarm-fs mcp [--profile FILE] [--tools GROUPS] [--trace RUN [--trace-content [--trace-view REV]] [--trace-spool DIR]] PROJECT
 swarm-fs -config policy.json -agent NAME [-timeout 5m] -- COMMAND [ARGS...]
 ```
 
-The CLI supports single- and double-dash flags. Put flags before positional arguments.
+The CLI supports single- and double-dash flags. Put flags before positional
+arguments. `diff` also accepts flags after the run directories.
 
-Use `experiment init` to create a run directory with a `run.json` manifest.
-See [Run manifests](/swarm-fs/agents/runtimes/#record-a-run-manifest) for input
-checksums and checkpoint paths.
+Use `experiment init` once to record the run, then use `experiment stage`
+on each worker that needs its inputs. Use `experiment save` and
+`experiment restore` for checkpoint handoffs when versioned publishing is
+enabled. See [Run on another machine](/swarm-fs/agents/runtimes/#run-on-another-machine).
 
 Use `swarm-fs mcp --tools bash,view_media PROJECT` for the two-tool harness
 profile. See the [MCP adapter guide](/swarm-fs/agents/mcp/) for all tool groups.
+
+See [Telemetry and Trace](/swarm-fs/agents/traces/) to configure the private journal,
+inspect runs, and export a completed episode.
+
+## Compare runs
+
+```sh
+swarm-fs diff lab /experiments/run-a /experiments/run-b --name-status
+swarm-fs diff --json lab /experiments/run-a /experiments/run-b -- code/ data/train.csv
+```
+
+`diff` compares two `run.json` manifests in the same project. It reports
+added (`A`), deleted (`D`), and modified (`M`) inputs and run settings.
+The default shows before and after values. Use `--name-status` for a
+compact list or `--json` for a sorted array. No differences produce an
+empty list and a successful exit. Put input names or directory prefixes
+after `--` to filter the comparison. These filters match legacy dataset
+and lock entries by basename.
+
+The login needs read access to both manifests and visibility of each
+changed input source in the result. A missing or inaccessible source
+causes the command to fail before printing any changes. The comparison
+uses recorded digests and checks source metadata. The checkpoint entry
+represents its configured location relative to the run directory.
 
 ## Local hosting
 

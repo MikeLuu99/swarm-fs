@@ -6,13 +6,14 @@ The configured storage stack is Cloudflare R2 (S3 API) and PostgreSQL metadata.
 
 ## Repository map
 
-- `main.go`: trusted local launcher.
-- `mount_commands.go`, `internal/`: authenticated SSH/SFTP gateway, isolated
-  filesystem worker, and local mount client.
+- `main.go`: executable entry point for source builds and releases.
+- `internal/cli/`: CLI commands, trusted local task launcher, and CLI integration tests.
+- `internal/gateway/`, `internal/fileworker/`, `internal/mountclient/`: authenticated
+  SSH/SFTP gateway, isolated filesystem worker, and local mount client.
 - `pkg/sandbox/`: role grants, runtime-independent specifications, gVisor/Bubblewrap,
   cgroup v2 enforcement, and shared policy / Linux boundary tests.
 - `config/`: example policy and worker storage settings; never commit credentials.
-- `scripts/storage.sh`: explicit check, fresh-volume initialization, and mount.
+- `scripts/`: storage setup, release packaging, and their tests.
 - `deploy/`: Python runtime, Linux test image, and optional local PostgreSQL.
 - `docs/`: sandbox behavior and storage setup.
 
@@ -57,6 +58,8 @@ and filesystem before reporting the exercise as a swarm-fs test.
 - Keep credentials and object caches outside sandbox mounts and environment.
 - Behavior changes need focused tests and matching documentation. Add regression
   cases to existing module tests when fixing bugs.
+- Add or update property-based and TLA+ checks for each behavior change. Run
+  `make verify` before handing it off.
 - Do not silently change existing filesystem data or metadata. Get confirmation
   before formatting, migrating, deleting data, or changing live storage settings.
 - Keep changes focused. Avoid helpers and abstractions without a concrete need.

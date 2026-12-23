@@ -31,6 +31,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/MikeLuu99/swarm-fs/pkg/telemetry"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -45,6 +46,8 @@ type Server struct {
 	Log          *log.Logger
 	executions   *executionSlots
 	runs         *runDirs
+	traceWorker  func() *telemetry.Worker
+	tracePending *traceDeliveries
 }
 
 func (s Server) readConfig() (*Config, error) {
@@ -96,6 +99,8 @@ func (s Server) Serve(ctx context.Context, listener net.Listener) error {
 	s.runs = &runDirs{}
 	// Remove expired run directories now and on every later interval.
 	go s.expireRunsLoop(ctx)
+	s.traceWorker = sync.OnceValue(func() *telemetry.Worker { return telemetry.NewWorker(ctx, s.Log) })
+	s.tracePending = &traceDeliveries{}
 	stop := context.AfterFunc(ctx, func() { _ = listener.Close() })
 	defer stop()
 	slots := make(chan struct{}, cfg.MaxConnections)
@@ -274,7 +279,7 @@ func (s Server) session(ctx context.Context, cancel context.CancelFunc, a access
 		}
 		var cfg *Config
 		var err error
-		fileRequest := (req.Type == "subsystem" && (payload.Value == "sftp" || payload.Value == "sftp-views")) || (req.Type == "exec" && (payload.Value == "run" || payload.Value == "publish" || payload.Value == "watch-access" || payload.Value == "projects"))
+		fileRequest := (req.Type == "subsystem" && (payload.Value == "sftp" || payload.Value == "sftp-views")) || (req.Type == "exec" && (payload.Value == "run" || payload.Value == "publish" || payload.Value == "trace" || payload.Value == "watch-access" || payload.Value == "projects"))
 		if fileRequest {
 			filesystemBound.Store(true)
 			cfg, err = s.sessionConfig(a, key)
@@ -298,6 +303,12 @@ func (s Server) session(ctx context.Context, cancel context.CancelFunc, a access
 				return
 			}
 			s.publish(ctx, a, key, ch)
+			return
+		case req.Type == "exec" && payload.Value == "trace" && a.project != "":
+			if err := req.Reply(true, nil); err != nil {
+				return
+			}
+			s.traceRPC(ctx, a, key, ch)
 			return
 		case req.Type == "exec" && payload.Value == "watch-access" && a.project != "":
 			if err := req.Reply(true, nil); err != nil {

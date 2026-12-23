@@ -26,7 +26,7 @@ cleanup() {
 trap cleanup EXIT
 
 CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go test -c -o "$tempdir/sandbox.test" ./pkg/sandbox
-CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go test -c -o "$tempdir/mount.test" .
+CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go test -c -o "$tempdir/mount.test" ./internal/cli
 CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -o "$tempdir/anton-fs" .
 docker run --rm --entrypoint cat anton-fs-worker /usr/local/bin/juicefs > "$tempdir/juicefs"
 chmod 755 "$tempdir/juicefs"

@@ -24,11 +24,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/MikeLuu99/swarm-fs/internal/boardconfig"
 	"github.com/MikeLuu99/swarm-fs/internal/boardrpc"
@@ -59,6 +61,7 @@ type Config struct {
 	Board               *boardconfig.Config `json:",omitempty"`
 	Execution           *ExecutionConfig    `json:",omitempty"`
 	Publish             *PublishConfig      `json:",omitempty"`
+	Trace               *TraceConfig        `json:",omitempty"`
 }
 
 // ExecutionConfig explicitly enables native code for members of named projects.
@@ -135,7 +138,9 @@ func (cfg *Config) Validate() error {
 	if cfg.Listen == "" || cfg.MaxSessionSeconds < 1 || cfg.MaxSessionSeconds > 86400 || cfg.MaxConnections < 1 || cfg.MaxConnections > 4096 {
 		return fmt.Errorf("listen address, session lifetime (1..86400 seconds), and connection limit (1..4096) required")
 	}
-	// A run cannot outlive its session, so an older run directory is finished.
+	if int64(cfg.RunRetentionSeconds) > math.MaxInt64/int64(time.Second) {
+		return fmt.Errorf("run retention exceeds the supported duration")
+	}
 	if cfg.RunRetentionSeconds < 0 || cfg.RunRetentionSeconds > 0 && cfg.RunRetentionSeconds <= cfg.MaxSessionSeconds {
 		return fmt.Errorf("run retention must exceed the session lifetime; use 0 to retain every run")
 	}
@@ -189,6 +194,9 @@ func (cfg *Config) Validate() error {
 		return err
 	}
 	if err := cfg.validatePublish(); err != nil {
+		return err
+	}
+	if err := cfg.validateTrace(); err != nil {
 		return err
 	}
 	for name, user := range cfg.Users {

@@ -23,6 +23,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -101,6 +102,12 @@ func TestRunRetentionRemovesOnlyExpiredFinishedRuns(t *testing.T) {
 	s.expireRuns(time.Now())
 	if got := remaining(); !slices.Equal(got, []string{"notes", "run-file", "run-fresh"}) {
 		t.Fatalf("runs removed without retention: %v", got)
+	}
+	cfg.RunRetentionSeconds = int(math.MaxInt64/int64(time.Second)) + 1
+	save()
+	s.expireRuns(time.Now())
+	if got := remaining(); !slices.Contains(got, "run-fresh") {
+		t.Fatalf("retention overflow removed a run: %v", got)
 	}
 	cfg.RunRetentionSeconds = 3600
 	if err := os.WriteFile(file, []byte("{"), 0600); err != nil {
@@ -191,4 +198,51 @@ func TestWatchRunDiskStopsExecutionOverLimit(t *testing.T) {
 		t.Fatalf("execution within its disk limit stopped: %v", context.Cause(ctx))
 	case <-time.After(runDiskInterval + 500*time.Millisecond):
 	}
+}
+
+func FuzzRunRetention(f *testing.F) {
+	f.Add(uint8(0))
+	f.Add(uint8(15))
+	f.Fuzz(func(t *testing.T, flags uint8) {
+		root := t.TempDir()
+		owned := flags&1 != 0
+		isDir := flags&2 != 0
+		old := flags&4 != 0
+		active := flags&8 != 0
+		name := "notes"
+		if owned {
+			name = "run-fixture"
+		}
+		path := filepath.Join(root, name)
+		if isDir {
+			if err := os.Mkdir(path, 0700); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now()
+		stamp := now
+		if old {
+			stamp = now.Add(-2 * time.Hour)
+		}
+		if err := os.Chtimes(path, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+		server := Server{runs: &runDirs{}, Log: log.New(io.Discard, "", 0)}
+		if active {
+			server.runs.add(path)
+		}
+		if err := server.expireProjectRuns(now, time.Hour, "fixture", root); err != nil {
+			t.Fatal(err)
+		}
+		_, err := os.Lstat(path)
+		if owned && isDir && old && !active {
+			if !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("expired run remained: %v", err)
+			}
+		} else if err != nil {
+			t.Fatalf("retained entry unavailable: %v", err)
+		}
+	})
 }

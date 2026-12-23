@@ -232,4 +232,4 @@ npm --prefix website ci
 npm --prefix website run build
 ```
 
-The Linux Go CI job also runs the generated configuration through `docker compose config`. Run it locally with `ANTONFS_TEST_COMPOSE=1 go test . -run '^TestLocalHostComposeAndGeneratedIdentity$' -count=1` when Docker Compose is installed. Cleanup tests inject a failed volume removal and verify that remaining resources are still attempted and the original test failure is preserved.
+The Linux Go CI job also runs the generated configuration through `docker compose config`. Run it locally with `ANTONFS_TEST_COMPOSE=1 go test ./internal/cli -run '^TestLocalHostComposeAndGeneratedIdentity$' -count=1` when Docker Compose is installed. Cleanup tests inject a failed volume removal and verify that remaining resources are still attempted and the original test failure is preserved.
